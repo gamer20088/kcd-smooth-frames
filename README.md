@@ -15,8 +15,8 @@ Unofficial. Not affiliated with Warhorse Studios, Deep Silver or NVIDIA.
   looks clean.
 - **No warped HUD:** the compass, icons and interaction text stay sharp while frames are generated.
 - **Pauses by itself** on the map, inventory, menus and loading screens.
-- **In-game menu** (Delete): graphics, frame generation, FPS limit, NVIDIA Reflex, V-Sync, FPS counter. Changes save
-  automatically.
+- **In-game menu** (Delete) styled to fit the game: graphics, frame generation, FPS limit, NVIDIA Reflex, FPS counter.
+  Changes save automatically. V-Sync stays the game's own setting (or your NVIDIA driver's).
 - Handles Windows display scaling (tested at 125 %).
 
 ## Requirements
@@ -72,6 +72,9 @@ Visual Studio 2022 (or Build Tools) with C++ x64. Run `build.cmd` (output `build
   release), under NVIDIA's licenses.
 - [Dear ImGui](https://github.com/ocornut/imgui) (MIT), [MinHook](https://github.com/TsudaKageyu/minhook)
   (BSD 2-Clause), [miniz](https://github.com/richgel999/miniz) (MIT, in the setup).
+- Menu fonts: [Cinzel](https://github.com/NDISCOVER/Cinzel) and
+  [EB Garamond](https://github.com/octaviopardo/EBGaramond12), SIL Open Font License 1.1
+  (texts in [third_party/fonts](third_party/fonts)).
 
 Details: [THIRD_PARTY.md](THIRD_PARTY.md). Version history: [CHANGELOG.md](CHANGELOG.md).
 

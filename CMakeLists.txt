@@ -1,7 +1,7 @@
 # KCD1 Clarity: DLSS for Kingdom Come: Deliverance. Built on Windows with MSVC (build.cmd).
 # Output is dinput8.dll: a proxy for System32\dinput8.dll that WHGame.dll loads from Bin\Win64.
 cmake_minimum_required(VERSION 3.24)
-project(kcd_clarity VERSION 2.1.0 LANGUAGES C CXX ASM_MASM)
+project(kcd_clarity VERSION 2.2.0 LANGUAGES C CXX ASM_MASM)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -96,6 +96,7 @@ add_library(kcd_clarity SHARED
     src/ui/input.cpp
     src/ui/controls.cpp
     src/ui/overlay.cpp
+    src/ui/fonts.rc
     src/renderer/taa_dlss.cpp
     src/upscaler/dlss.cpp)
 set_target_properties(kcd_clarity PROPERTIES OUTPUT_NAME dinput8)

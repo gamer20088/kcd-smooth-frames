@@ -25,7 +25,7 @@ param(
     [ValidateSet('Install', 'Update', 'Rollback', 'Uninstall', 'Status')]
     [string]$Action = 'Install',
     [string]$GameDir,                                   # ...\KingdomComeDeliverance (auto-detected if omitted)
-    [string]$Release = 'v2.1.0',                        # this add-on's GitHub release tag
+    [string]$Release = 'v2.2.0',                        # this add-on's GitHub release tag
     [string]$Repo = 'gamer20088/kcd-smooth-frames',
     [string]$ModDir,                                    # local folder with dinput8.dll (+ profiles) instead of gh
     [string]$CacheDir = (Join-Path $env:LOCALAPPDATA 'KCDEncore\cache'),

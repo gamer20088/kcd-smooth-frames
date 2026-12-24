@@ -1,5 +1,17 @@
 # Changelog
 
+## v2.2.0
+
+**New look and a simpler menu.**
+
+- The Delete menu is restyled to fit the game: engraved titles, parchment text, gold frame, a soft fade when it opens.
+- Only settings that are a real choice are left. Fixes that everyone should have on (stable pause-menu backgrounds,
+  HUD protection, shadow noise fixes, pausing in menus and similar) are on by default and no longer have a switch.
+- V-Sync is now the game's own setting (or your NVIDIA driver's). If you had set a V-Sync override in this mod's old
+  menu, it is cleared once: set V-Sync in the game's options instead.
+- The CNN model (E) no longer shows as "Default" in the menu before a save is loaded.
+- Rendering and frame generation are unchanged. Your other settings carry over.
+
 ## v2.1.0
 
 - **New name: KCD Smooth Frames** (was KCD NativeFG). Menu title, launch hint ("Press Delete for KCD Smooth Frames")

@@ -54,6 +54,7 @@ struct Config {
     UINT fg_toggle_key = 0;           // [ui] fg_toggle_key: frame generation on/off (0 = none)
     int fps_corner = 0;               // [ui] fps_corner: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right
     int limiter_fps = 0;              // [limiter] fps: frames on screen per second (presented with FG), 0 = off
+    bool vsync_to_game = false;       // not saved: config_rev < 4 at load, clear the old V-Sync override once
 };
 
 float render_scale_for(int quality);

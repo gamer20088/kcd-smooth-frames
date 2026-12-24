@@ -43,6 +43,7 @@
 #include "encore/encore_uir.h"
 #include "renderer/hudless.h"
 #include "renderer/ui_depth.h"
+#include "ui/fonts.h"
 #include "renderer/mip_bias.h"
 #include "renderer/canary.h"
 #include "renderer/frame_limiter.h"
@@ -381,26 +382,50 @@ static void update_timing() {
 }
 
 // ---- Look ---------------------------------------------------------------------------------------------------------
-// A dark, warm palette (parchment text, gold accent) with generous spacing; Segoe UI from the system fonts folder,
-// scaled with the window height (falls back to ImGui's built-in font).
+// Styled after the game's own menus: near-black warm panels, parchment text, an aged-gold accent, engraved
+// capitals for titles (Cinzel) and a book serif for text (EB Garamond), both built into the DLL (ui/fonts.rc).
+// Everything scales with the window height. Falls back to Segoe UI, then ImGui's built-in font.
 static float g_ui_scale = 1.0f;
-static ImFont* g_font_body;
-static ImFont* g_font_head;
-static ImFont* g_font_big;
+static ImFont* g_font_body;  // text
+static ImFont* g_font_head;  // emphasised text, values
+static ImFont* g_font_caps;  // engraved capitals: section titles, tabs
+static ImFont* g_font_big;   // the menu title
 
 namespace col {
-static const ImVec4 kAccent(0.89f, 0.67f, 0.32f, 1.0f);
-static const ImVec4 kText(0.93f, 0.91f, 0.87f, 1.0f);
-static const ImVec4 kMuted(0.62f, 0.60f, 0.56f, 1.0f);
-static const ImVec4 kGood(0.50f, 0.83f, 0.55f, 1.0f);
-static const ImVec4 kWarn(0.96f, 0.76f, 0.36f, 1.0f);
-static const ImVec4 kBad(0.95f, 0.45f, 0.38f, 1.0f);
-static const ImVec4 kPanel(0.105f, 0.110f, 0.122f, 0.97f);
-static const ImVec4 kSide(0.083f, 0.087f, 0.097f, 1.0f);
-static const ImVec4 kFrame(0.165f, 0.172f, 0.190f, 1.0f);
+static const ImVec4 kAccent(0.84f, 0.67f, 0.40f, 1.0f);     // aged gold
+static const ImVec4 kAccentDim(0.55f, 0.44f, 0.27f, 1.0f);  // gold in shadow (lines, frames)
+static const ImVec4 kText(0.91f, 0.87f, 0.79f, 1.0f);       // parchment
+static const ImVec4 kMuted(0.62f, 0.58f, 0.50f, 1.0f);
+static const ImVec4 kGood(0.60f, 0.78f, 0.50f, 1.0f);
+static const ImVec4 kWarn(0.93f, 0.70f, 0.34f, 1.0f);
+static const ImVec4 kBad(0.87f, 0.42f, 0.33f, 1.0f);
+static const ImVec4 kPanel(0.068f, 0.058f, 0.048f, 0.965f);  // the window
+static const ImVec4 kSide(0.045f, 0.038f, 0.031f, 1.0f);
+static const ImVec4 kFrame(0.135f, 0.112f, 0.088f, 1.0f);    // controls
+static const ImVec4 kFrameHover(0.175f, 0.145f, 0.110f, 1.0f);
 }  // namespace col
 
 static ImVec4 with_alpha(ImVec4 c, float a) { return ImVec4(c.x, c.y, c.z, a); }
+static ImU32 u32(const ImVec4& c, float alpha_mul = 1.0f) {
+    return ImGui::GetColorU32(ImVec4(c.x, c.y, c.z, c.w * alpha_mul));
+}
+
+// A font from the DLL's resources; ImGui reads it in place (the resource stays mapped while the DLL is loaded).
+static ImFont* resource_font(int id, float px, const ImFontConfig& base) {
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&resource_font), &self))
+        return nullptr;
+    HRSRC res = FindResourceW(self, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
+    HGLOBAL data = res ? LoadResource(self, res) : nullptr;
+    void* bytes = data ? LockResource(data) : nullptr;
+    const DWORD size = res ? SizeofResource(self, res) : 0;
+    if (!bytes || !size)
+        return nullptr;
+    ImFontConfig cfg = base;
+    cfg.FontDataOwnedByAtlas = false;
+    return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(bytes, static_cast<int>(size), px, &cfg);
+}
 
 static void setup_look(HWND window) {
     RECT rc{};
@@ -409,49 +434,62 @@ static void setup_look(HWND window) {
     const float s = g_ui_scale;
 
     ImGuiIO& io = ImGui::GetIO();
-    char fonts[MAX_PATH] = {};
-    GetWindowsDirectoryA(fonts, MAX_PATH);
-    const std::string dir = std::string(fonts) + "\\Fonts\\";
-    auto exists = [](const std::string& p) { return GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES; };
     ImFontConfig cfg;
-    cfg.OversampleH = 2;
+    cfg.OversampleH = 3;
     cfg.OversampleV = 2;
-    if (exists(dir + "segoeui.ttf") && exists(dir + "segoeuib.ttf")) {
-        g_font_body = io.Fonts->AddFontFromFileTTF((dir + "segoeui.ttf").c_str(), 17.0f * s, &cfg);
-        g_font_head = io.Fonts->AddFontFromFileTTF((dir + "segoeuib.ttf").c_str(), 18.0f * s, &cfg);
-        g_font_big = io.Fonts->AddFontFromFileTTF((dir + "segoeuib.ttf").c_str(), 28.0f * s, &cfg);
+    static const ImWchar kRanges[] = {0x0020, 0x00FF, 0x2013, 0x2026, 0x2190, 0x2193, 0x2212, 0x2212,
+                                      0x2248, 0x2248, 0x2264, 0x2265, 0};
+    cfg.GlyphRanges = kRanges;
+    g_font_body = resource_font(KC_FONT_GARAMOND_MEDIUM, 20.0f * s, cfg);
+    g_font_head = resource_font(KC_FONT_GARAMOND_BOLD, 20.0f * s, cfg);
+    g_font_caps = resource_font(KC_FONT_CINZEL_BOLD, 17.0f * s, cfg);
+    g_font_big = resource_font(KC_FONT_CINZEL_BOLD, 30.0f * s, cfg);
+    if (!g_font_body || !g_font_head || !g_font_caps || !g_font_big) {
+        io.Fonts->Clear();
+        g_font_body = g_font_head = g_font_caps = g_font_big = nullptr;
+        char fonts[MAX_PATH] = {};
+        GetWindowsDirectoryA(fonts, MAX_PATH);
+        const std::string dir = std::string(fonts) + "\\Fonts\\";
+        auto exists = [](const std::string& p) { return GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES; };
+        if (exists(dir + "segoeui.ttf") && exists(dir + "segoeuib.ttf")) {
+            g_font_body = io.Fonts->AddFontFromFileTTF((dir + "segoeui.ttf").c_str(), 17.0f * s, &cfg);
+            g_font_head = g_font_caps = io.Fonts->AddFontFromFileTTF((dir + "segoeuib.ttf").c_str(), 18.0f * s, &cfg);
+            g_font_big = io.Fonts->AddFontFromFileTTF((dir + "segoeuib.ttf").c_str(), 28.0f * s, &cfg);
+        }
+        logf("overlay: built-in menu fonts not loaded, using %s", g_font_body ? "Segoe UI" : "ImGui's font");
     }
-    if (!g_font_body || !g_font_head || !g_font_big) {
+    if (!g_font_body || !g_font_head || !g_font_caps || !g_font_big) {
         io.Fonts->Clear();
         ImFontConfig d;
         d.SizePixels = 13.0f * s;
-        g_font_body = g_font_head = g_font_big = io.Fonts->AddFontDefault(&d);
-        logf("overlay: Segoe UI not found, using the built-in font");
+        g_font_body = g_font_head = g_font_caps = g_font_big = io.Fonts->AddFontDefault(&d);
     }
     io.FontDefault = g_font_body;
 
     ImGuiStyle& st = ImGui::GetStyle();
     ImGui::StyleColorsDark(&st);
-    st.WindowPadding = ImVec2(18, 16);
-    st.FramePadding = ImVec2(10, 6);
-    st.ItemSpacing = ImVec2(10, 9);
+    st.WindowPadding = ImVec2(26, 20);
+    st.FramePadding = ImVec2(10, 5);
+    st.ItemSpacing = ImVec2(10, 8);
     st.ItemInnerSpacing = ImVec2(8, 6);
-    st.CellPadding = ImVec2(6, 6);
-    st.ScrollbarSize = 12;
+    st.CellPadding = ImVec2(6, 5);
+    st.ScrollbarSize = 10;
     st.GrabMinSize = 12;
-    st.WindowRounding = 10;
-    st.ChildRounding = 8;
-    st.FrameRounding = 6;
-    st.PopupRounding = 6;
-    st.GrabRounding = 6;
-    st.ScrollbarRounding = 6;
-    st.TabRounding = 6;
-    st.WindowBorderSize = 1;
-    st.ChildBorderSize = 0;
+    // Squarer, carved shapes rather than soft app-like pills.
+    st.WindowRounding = 2;
+    st.ChildRounding = 2;
+    st.FrameRounding = 2;
+    st.PopupRounding = 2;
+    st.GrabRounding = 1;
+    st.ScrollbarRounding = 2;
+    st.TabRounding = 0;
+    st.WindowBorderSize = 0;  // the frame is drawn by draw_menu_window
+    st.ChildBorderSize = 1;
     st.PopupBorderSize = 1;
-    st.FrameBorderSize = 0;
+    st.FrameBorderSize = 1;
     st.DisabledAlpha = 0.45f;
     st.SeparatorTextBorderSize = 1;
+    st.SelectableTextAlign = ImVec2(0.0f, 0.5f);
     st.ScaleAllSizes(s);
 
     ImVec4* c = st.Colors;
@@ -459,30 +497,65 @@ static void setup_look(HWND window) {
     c[ImGuiCol_TextDisabled] = col::kMuted;
     c[ImGuiCol_WindowBg] = col::kPanel;
     c[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_PopupBg] = ImVec4(0.12f, 0.125f, 0.14f, 0.99f);
-    c[ImGuiCol_Border] = ImVec4(1, 1, 1, 0.07f);
+    c[ImGuiCol_PopupBg] = ImVec4(0.085f, 0.072f, 0.058f, 0.99f);
+    c[ImGuiCol_Border] = with_alpha(col::kAccentDim, 0.45f);
+    c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
     c[ImGuiCol_FrameBg] = col::kFrame;
-    c[ImGuiCol_FrameBgHovered] = ImVec4(0.21f, 0.22f, 0.24f, 1);
-    c[ImGuiCol_FrameBgActive] = ImVec4(0.25f, 0.26f, 0.28f, 1);
+    c[ImGuiCol_FrameBgHovered] = col::kFrameHover;
+    c[ImGuiCol_FrameBgActive] = ImVec4(0.21f, 0.17f, 0.12f, 1);
     c[ImGuiCol_Button] = col::kFrame;
-    c[ImGuiCol_ButtonHovered] = ImVec4(0.23f, 0.235f, 0.255f, 1);
-    c[ImGuiCol_ButtonActive] = with_alpha(col::kAccent, 0.55f);
-    c[ImGuiCol_Header] = with_alpha(col::kAccent, 0.22f);
-    c[ImGuiCol_HeaderHovered] = with_alpha(col::kAccent, 0.30f);
-    c[ImGuiCol_HeaderActive] = with_alpha(col::kAccent, 0.40f);
+    c[ImGuiCol_ButtonHovered] = col::kFrameHover;
+    c[ImGuiCol_ButtonActive] = with_alpha(col::kAccent, 0.45f);
+    c[ImGuiCol_Header] = with_alpha(col::kAccent, 0.18f);
+    c[ImGuiCol_HeaderHovered] = with_alpha(col::kAccent, 0.26f);
+    c[ImGuiCol_HeaderActive] = with_alpha(col::kAccent, 0.34f);
     c[ImGuiCol_CheckMark] = col::kAccent;
     c[ImGuiCol_SliderGrab] = col::kAccent;
-    c[ImGuiCol_SliderGrabActive] = ImVec4(0.97f, 0.76f, 0.42f, 1);
-    c[ImGuiCol_Separator] = ImVec4(1, 1, 1, 0.08f);
+    c[ImGuiCol_SliderGrabActive] = ImVec4(0.95f, 0.80f, 0.52f, 1);
+    c[ImGuiCol_Separator] = with_alpha(col::kAccentDim, 0.35f);
+    c[ImGuiCol_SeparatorHovered] = with_alpha(col::kAccent, 0.5f);
+    c[ImGuiCol_SeparatorActive] = col::kAccent;
+    c[ImGuiCol_ResizeGrip] = with_alpha(col::kAccentDim, 0.25f);
+    c[ImGuiCol_ResizeGripHovered] = with_alpha(col::kAccent, 0.45f);
+    c[ImGuiCol_ResizeGripActive] = col::kAccent;
     c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_ScrollbarGrab] = ImVec4(1, 1, 1, 0.12f);
-    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(1, 1, 1, 0.20f);
-    c[ImGuiCol_ScrollbarGrabActive] = with_alpha(col::kAccent, 0.6f);
+    c[ImGuiCol_ScrollbarGrab] = with_alpha(col::kAccentDim, 0.35f);
+    c[ImGuiCol_ScrollbarGrabHovered] = with_alpha(col::kAccentDim, 0.6f);
+    c[ImGuiCol_ScrollbarGrabActive] = with_alpha(col::kAccent, 0.7f);
     c[ImGuiCol_TableRowBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_TableRowBgAlt] = ImVec4(1, 1, 1, 0.02f);
-    c[ImGuiCol_TableBorderLight] = ImVec4(1, 1, 1, 0.05f);
+    c[ImGuiCol_TableRowBgAlt] = with_alpha(col::kAccent, 0.025f);
+    c[ImGuiCol_TableBorderLight] = with_alpha(col::kAccentDim, 0.15f);
     c[ImGuiCol_PlotHistogram] = col::kAccent;
     c[ImGuiCol_NavHighlight] = col::kAccent;
+    c[ImGuiCol_TextSelectedBg] = with_alpha(col::kAccent, 0.30f);
+    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, 0.6f);
+}
+
+// A gold hairline that fades out at both ends, with a small diamond in the middle when `jewel` is set: the game's
+// menus separate their headings and panels with lines like it.
+static void ornament_line(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, bool jewel) {
+    const ImU32 mid = u32(col::kAccentDim, alpha), end = u32(col::kAccentDim, 0.0f);
+    const float cx = (a.x + b.x) * 0.5f;
+    dl->AddRectFilledMultiColor(ImVec2(a.x, a.y), ImVec2(cx, a.y + 1), end, mid, mid, end);
+    dl->AddRectFilledMultiColor(ImVec2(cx, a.y), ImVec2(b.x, a.y + 1), mid, end, end, mid);
+    if (jewel) {
+        const float r = 3.5f * g_ui_scale, y = a.y + 0.5f;
+        dl->AddQuadFilled(ImVec2(cx, y - r), ImVec2(cx + r, y), ImVec2(cx, y + r), ImVec2(cx - r, y),
+                          u32(col::kAccent, alpha));
+    }
+}
+
+// Engraved corner brackets on a rectangle.
+static void corner_marks(ImDrawList* dl, ImVec2 a, ImVec2 b, float len, ImU32 c) {
+    const float t = std::max(1.0f, g_ui_scale);
+    dl->AddLine(a, ImVec2(a.x + len, a.y), c, t);
+    dl->AddLine(a, ImVec2(a.x, a.y + len), c, t);
+    dl->AddLine(ImVec2(b.x, a.y), ImVec2(b.x - len, a.y), c, t);
+    dl->AddLine(ImVec2(b.x, a.y), ImVec2(b.x, a.y + len), c, t);
+    dl->AddLine(ImVec2(a.x, b.y), ImVec2(a.x + len, b.y), c, t);
+    dl->AddLine(ImVec2(a.x, b.y), ImVec2(a.x, b.y - len), c, t);
+    dl->AddLine(b, ImVec2(b.x - len, b.y), c, t);
+    dl->AddLine(b, ImVec2(b.x, b.y - len), c, t);
 }
 
 // ---- Widgets --------------------------------------------------------------------------------------------------------
@@ -567,11 +640,15 @@ static bool toggle(const char* id, bool* v) {
         *v = !*v;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const bool hov = ImGui::IsItemHovered();
-    ImVec4 bg = *v ? col::kAccent : (hov ? ImVec4(0.26f, 0.27f, 0.29f, 1) : ImVec4(0.21f, 0.22f, 0.24f, 1));
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(bg), h * 0.5f);
-    const float r = h * 0.5f - 2.5f * g_ui_scale;
-    const float cx = *v ? p.x + w - h * 0.5f : p.x + h * 0.5f;
-    dl->AddCircleFilled(ImVec2(cx, p.y + h * 0.5f), r, ImGui::GetColorU32(*v ? ImVec4(0.12f, 0.10f, 0.07f, 1) : col::kText));
+    // A slotted bar with a square knob: gold when on, dark wood when off.
+    const ImVec4 bg = *v ? with_alpha(col::kAccent, hov ? 0.95f : 0.85f) : (hov ? col::kFrameHover : col::kFrame);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), u32(bg), 2 * g_ui_scale);
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), u32(*v ? col::kAccent : col::kAccentDim, *v ? 1.0f : 0.55f),
+                2 * g_ui_scale);
+    const float k = h - 6 * g_ui_scale;  // knob side
+    const float kx = *v ? p.x + w - 3 * g_ui_scale - k : p.x + 3 * g_ui_scale;
+    const ImVec2 k0(kx, p.y + 3 * g_ui_scale), k1(kx + k, p.y + 3 * g_ui_scale + k);
+    dl->AddRectFilled(k0, k1, u32(*v ? ImVec4(0.10f, 0.08f, 0.05f, 1) : col::kMuted), 1 * g_ui_scale);
     return clicked;
 }
 
@@ -600,19 +677,22 @@ static void pill(const char* text, const ImVec4& c, float pad_y = -1) {
 
 static void section(const char* title, const char* badge, const ImVec4& badge_col) {
     const float s = g_ui_scale;
-    ImGui::Dummy(ImVec2(0, 8 * s));
-    ImGui::PushFont(g_font_head);
+    ImGui::Dummy(ImVec2(0, 10 * s));
+    ImGui::PushFont(g_font_caps);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(title);
+    ImGui::TextColored(col::kAccent, "%s", title);
     ImGui::PopFont();
     if (badge) {
         ImGui::SameLine(0, 10 * s);
         pill(badge, badge_col);
     }
+    // A hairline from the left that fades out to the right.
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y), ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y),
-                                        ImGui::GetColorU32(ImVec4(1, 1, 1, 0.08f)), 1.0f);
-    ImGui::Dummy(ImVec2(0, 3 * s));
+    const float w = ImGui::GetContentRegionAvail().x;
+    ImGui::GetWindowDrawList()->AddRectFilledMultiColor(p, ImVec2(p.x + w, p.y + 1), u32(col::kAccentDim, 0.8f),
+                                                        u32(col::kAccentDim, 0.0f), u32(col::kAccentDim, 0.0f),
+                                                        u32(col::kAccentDim, 0.8f));
+    ImGui::Dummy(ImVec2(0, 4 * s));
 }
 
 // ---- Rates ----------------------------------------------------------------------------------------------------------
@@ -713,7 +793,9 @@ static void draw_start_hint(float a) {
     ImGui::SetNextWindowBgAlpha(0.78f * a);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, a);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * s, 9 * s));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8 * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 2 * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, with_alpha(col::kAccentDim, 0.8f * a));
     ImGui::Begin("##hint", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
@@ -725,7 +807,8 @@ static void draw_start_hint(float a) {
     ImGui::SameLine();
     ImGui::TextUnformatted("for KCD Smooth Frames");
     ImGui::End();
-    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(4);
 }
 
 // ---- Controls shared by the pages -----------------------------------------------------------------------------------
@@ -787,13 +870,14 @@ static void restart_badge() {
 
 static bool group(const char* title, bool open_by_default = false) {
     ImGui::Dummy(ImVec2(0, 4 * g_ui_scale));
-    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(1, 1, 1, 0.04f));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(1, 1, 1, 0.07f));
-    ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(1, 1, 1, 0.09f));
-    ImGui::PushFont(g_font_head);
+    ImGui::PushStyleColor(ImGuiCol_Header, with_alpha(col::kAccent, 0.06f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, with_alpha(col::kAccent, 0.12f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, with_alpha(col::kAccent, 0.18f));
+    ImGui::PushStyleColor(ImGuiCol_Text, col::kAccent);
+    ImGui::PushFont(g_font_caps);
     const bool open = ImGui::CollapsingHeader(title, open_by_default ? ImGuiTreeNodeFlags_DefaultOpen : 0);
     ImGui::PopFont();
-    ImGui::PopStyleColor(3);
+    ImGui::PopStyleColor(4);
     return open;
 }
 
@@ -889,7 +973,6 @@ static const char* const kTipRendered = "Frames the game renders per second, cou
 static const char* const kTipOutput =
     "Rendered frames plus DLSS-G frame generation evaluations per second. An estimate: it is not measured at the "
     "display, so frames the driver paces, drops or holds back are not seen here.";
-static const char* const kTipRequested = "The frame generation setting you chose.";
 static const char* const kTipRunning =
     "Frames per rendered frame in DLSS-G's last evaluation (generated frames + 1). Can differ from the request "
     "(Dynamic mode, a menu pause, or the frame generation backend's own limits).";
@@ -911,17 +994,6 @@ static void running_state(const encore_uir::FgStats& f, const controls::Fg& fg, 
         snprintf(out, n, "%ux", f.generated_per_frame + 1);
         *c = fg.mode == 1 && f.generated_per_frame + 1 != unsigned(fg.multiplier) ? col::kWarn : col::kGood;
     }
-}
-
-static void requested_state(const controls::Fg& fg, char* out, size_t n) {
-    if (fg.mode == 1)
-        snprintf(out, n, "%dx (fixed)", fg.multiplier);
-    else if (fg.mode == 2 && fg.target_fps > 0)
-        snprintf(out, n, "Dynamic, target %d fps%s", fg.target_fps, fg.up_to_6x ? ", up to 6x" : "");
-    else if (fg.mode == 2)
-        snprintf(out, n, "Dynamic, target = refresh rate%s", fg.up_to_6x ? ", up to 6x" : "");
-    else
-        snprintf(out, n, "Off");
 }
 
 // ---- Graphics -------------------------------------------------------------------------------------------------------
@@ -962,8 +1034,10 @@ static void page_graphics() {
         if (controls::aa_is_dlss(cur)) {
             row("DLSS model", "K: transformer. L / M: newer, better at screen edges while turning; slower on RTX 20/30.\n"
                               "E (CNN): the older, cheaper model; listed only when the DLSS runtime confirmed it runs E.");
-            // E only after the startup probe saw the runtime run it (dlss::Status::cnn_e_supported).
-            const bool has_e = d.cnn_e_supported == 1;
+            // E once the startup probe saw the runtime run it (dlss::Status::cnn_e_supported). Before DLSS starts (title
+            // screen, intro: no 3D scene yet) the probe has not run: keep E listed if it is the saved choice, so the
+            // menu shows it instead of "Default" and picking another entry is never forced.
+            const bool has_e = d.cnn_e_supported == 1 || (!d.init_tried && config().dlss_preset == 5);
             static const int kPresetsE[] = {0, 5, 10, 11, 12, 13}, kPresets[] = {0, 10, 11, 12, 13};
             static const char* const kNamesE[] = {"Default", "E (CNN)", "J", "K", "L", "M"};
             static const char* const kNames[] = {"Default", "J", "K", "L", "M"};
@@ -998,31 +1072,28 @@ static void page_graphics() {
     if (!controls::aa_game_vectors(cur))
         note(col::kWarn, "This mode has no temporal pass: frame generation estimates motion itself.");
 
-    if (controls::aa_is_dlss(cur)) {
-        section("Image");
-        if (rows_begin("##iq")) {
-            row("Stable menu backgrounds", "No DLSS shimmer behind the blurred pause menu.");
-            if (toggle_setting("##stable_menus", &config().stable_menus))
-                s.stable_menus = config().stable_menus;
-            if (cur == Aa::Dlaa) {
-                row("Motion blur", "The game's camera blur. Try off if the sky corners turn grainy while turning.");
-                if (toggle_setting("##dlaa_mb", &config().dlaa_motion_blur))
-                    s.dlaa_motion_blur = config().dlaa_motion_blur;
-            }
-            if (cur == Aa::Dlss) {
-                row("Sharper textures", "Texture detail for the output resolution instead of the render resolution.");
-                if (toggle_setting("##mip", &config().mip_bias))
-                    s.mip_bias = config().mip_bias;
-                row("Texture sharpness", "Negative: sharper, can shimmer. Needs Sharper textures.");
-                ImGui::BeginDisabled(!s.mip_bias);
-                if (ImGui::SliderFloat("##mip_off", &s.mip_bias_offset, -1.5f, 1.5f, "%+.2f")) {
-                    config().mip_bias_offset = s.mip_bias_offset;
-                    config_save();
-                }
-                ImGui::EndDisabled();
-            }
-            rows_end();
+    section("Image");
+    if (rows_begin("##iq")) {
+        if (cur == Aa::Dlaa) {
+            row("Motion blur", "The game's camera blur. Try off if the sky corners turn grainy while turning.");
+            if (toggle_setting("##dlaa_mb", &config().dlaa_motion_blur))
+                s.dlaa_motion_blur = config().dlaa_motion_blur;
         }
+        if (cur == Aa::Dlss) {
+            row("Texture sharpness", "Texture detail at the output resolution. 0 is right for most; negative is "
+                                     "sharper but can shimmer.");
+            ImGui::BeginDisabled(!s.mip_bias);
+            if (ImGui::SliderFloat("##mip_off", &s.mip_bias_offset, -1.5f, 1.5f, "%+.2f")) {
+                config().mip_bias_offset = s.mip_bias_offset;
+                config_save();
+            }
+            ImGui::EndDisabled();
+        }
+        row("Camera-cut guard", "On a dialogue cut or a teleport, frame generation blends the two frames instead of "
+                                "warping one into the other. A very fast turn at a low frame rate can count as a cut.");
+        if (toggle_setting("##cut", &config().cut_guard))
+            s.cut_guard = config().cut_guard;
+        rows_end();
     }
 }
 
@@ -1064,69 +1135,36 @@ static void page_frame_generation() {
                 controls::set_fg(fg);
             }
         }
-        row("Pause in menus", "No generated frames over full-screen menus, the map or loading screens.");
-        bool pause = config().encore_menu_suspend;
-        if (toggle("##fg_menu", &pause))
-            controls::set_menu_pause(pause);
-        row("On/off key", "Turns frame generation on and off while playing. Click, then press a key; Backspace "
-                          "clears, Esc cancels.");
-        key_button("fg_key", &config().fg_toggle_key);
+        if (fg.mode != 0) {
+            controls::EncoreStartup e = controls::encore_startup();
+            row_restart("Frame protection", "Cleans up tearing and ghosting on thin objects and moving shadows in "
+                                            "generated frames. Costs a little GPU time.",
+                        "Frame protection");
+            if (toggle("##fprot", &e.frame_protection))
+                controls::set_encore_startup(e);
+            restart_badge();
+        }
         rows_end();
     }
     if (fg.mode == 1 && fg.multiplier > 2 && !encore::capabilities().multiplier_path)
         note(col::kWarn, "Multipliers above 2x apply from the next game start.");
-
-    section("Status");
-    if (rows_begin("##fgstat")) {
-        char req[64], run[64];
-        ImVec4 run_col;
-        requested_state(fg, req, sizeof(req));
-        running_state(f, fg, run, sizeof(run), &run_col);
-        value_row("Requested multiplier", kTipRequested, col::kText, "%s", req);
-        value_row("Running multiplier", kTipRunning, run_col, "%s", run);
-        value_row("Rendered frame rate", kTipRendered, col::kText, "%.0f fps  (%.1f ms)", g_rates.base, g_rates.base_ms);
-        if (g_rates.generated > 0.5f)
-            value_row("Output frame rate (est.)", kTipOutput, col::kText, "~%.0f fps", g_rates.presented);
-        else
-            value_row("Output frame rate (est.)", kTipOutput, col::kMuted, "Same as rendered (no generated frames)");
-        rows_end();
-    }
     if (fg.mode == 1 && !f.suspended && f.generated_per_frame > 0 && f.generated_per_frame + 1 != unsigned(fg.multiplier))
         note(col::kWarn, "DLSS-G is running %ux, not the requested %dx.", f.generated_per_frame + 1, fg.multiplier);
-
-    section("Quality and performance");
-    if (rows_begin("##fgperf")) {
-        controls::EncoreStartup e = controls::encore_startup();
-        bool changed = false;
-        row_restart("FG model", "A / B: normal. C: Lite, faster, small quality trade-off.", "FG model");
-        static const char* const kPreset[] = {"Game", "A", "B", "C (Lite)"};
-        static const char* const kPresetV[] = {"game", "a", "b", "c"};
-        int p = 0;
-        for (int i = 0; i < 4; ++i)
-            if (e.fg_preset == kPresetV[i])
-                p = i;
-        if (combo("##fg_preset", &p, kPreset, 4)) {
-            e.fg_preset = kPresetV[p];
-            changed = true;
-        }
-        restart_badge();
-        row_restart("Fast frame generation", "Lower GPU cost per generated frame, same image.", "Fast FG");
-        changed |= toggle("##fastfg", &e.fast_fg);
-        restart_badge();
-        row_restart("High-multiplier quality", "Cleaner 3x-6x frames; costs GPU time.", "High-multiplier quality");
-        changed |= toggle("##hmq", &e.high_multiplier_quality);
-        restart_badge();
-        row_restart("Frame protection", "Anti-tearing / anti-ghosting on thin geometry; costs GPU time.",
-                    "Frame protection");
-        changed |= toggle("##fprot", &e.frame_protection);
-        restart_badge();
-        if (changed)
-            controls::set_encore_startup(e);
-        rows_end();
-    }
+    note(col::kMuted, "Frame generation pauses by itself on the map, menus and loading screens.");
 }
 
 // ---- Display --------------------------------------------------------------------------------------------------------
+
+// True when the NVIDIA driver profile forces Vertical Sync for the game (anything but "application setting");
+// `name` gets the driver's value.
+static bool driver_vsync(std::string* name) {
+    constexpr uint32_t kAppControlled = 0x60925292;
+    const nv_drs::Profile* p = nv_drs::current();
+    if (!p || !p->read || !p->vsync.id || p->vsync.value == kAppControlled)
+        return false;
+    *name = nv_drs::vsync_name(p->vsync.value);
+    return true;
+}
 
 // The NVIDIA driver's synchronisation settings for this game (core/nv_drs.h): read once at start, never written.
 // Drawn in its own framed panel so it is not mistaken for settings NativeFG or RTX Encore change.
@@ -1166,13 +1204,11 @@ static void driver_panel(int hz) {
         const bool gsync = p->vrr_mode.id && p->vrr_mode.value != 0 && (!p->vrr_app.id || p->vrr_app.value == 0);
         if (rows_begin("##driver_rows")) {
             if (vsync_forced)
-                value_row("Vertical Sync", "Anything but \"application setting\" overrides the game's V-Sync and the "
-                                           "V-Sync setting above.",
+                value_row("Vertical Sync", "Anything but \"application setting\" overrides the game's own V-Sync.",
                           col::kMuted, "%s (%s)", vsync_name(p->vsync.value).c_str(), where(p->vsync));
             else
-                value_row("Vertical Sync", "Anything but \"application setting\" overrides the game's V-Sync and the "
-                                           "V-Sync setting above.",
-                          col::kMuted, "Application setting");
+                value_row("Vertical Sync", "Anything but \"application setting\" overrides the game's own V-Sync.",
+                          col::kMuted, "Application setting (the game decides)");
             value_row("G-SYNC", "Driver G-SYNC mode, and the game's G-SYNC application state if its profile changes it.",
                       col::kMuted, "%s (%s)%s%s",
                       p->vrr_mode.id ? vrr_mode_name(p->vrr_mode.value).c_str() : "Default", where(p->vrr_mode),
@@ -1185,8 +1221,6 @@ static void driver_panel(int hz) {
                 value_row("Max frame rate", "NVIDIA driver frame cap.", col::kMuted, "Off");
             rows_end();
         }
-        if (vsync_forced && encore::capabilities().present && controls::vsync() != 0)
-            note(col::kWarn, "The driver's Vertical Sync applies; the V-Sync setting above has no effect.");
         if (gsync && vsync_on && hz > 0)
             note(col::kMuted, "G-SYNC with driver V-Sync: keep any frame limit below %d FPS.", hz);
         note(col::kMuted, "Read at game start; NVIDIA app changes apply after a restart.");
@@ -1240,17 +1274,21 @@ static void page_display() {
     if (encore::capabilities().present) {
         section("Sync and latency");
         if (rows_begin("##sync")) {
-            row("NVIDIA Reflex", "Lower latency. Boost keeps GPU clocks up when CPU-bound.");
-            static const char* const kReflex[] = {"Game setting", "On", "On + Boost"};
+            row("NVIDIA Reflex", "Lower input latency. Boost also keeps GPU clocks up when the CPU is the limit (more "
+                                 "power). The game has no Reflex of its own, so Off is the game's behaviour.");
+            static const char* const kReflex[] = {"Off", "On", "On + Boost"};
             int r = controls::reflex_mode();
             if (combo("##reflex", &r, kReflex, 3))
                 controls::set_reflex_mode(r);
-            row("V-Sync", "Sync interval on the game's Present: Game setting keeps the game's own, Off = interval 0, On = "
-                          "interval 1.\nA V-Sync override in the NVIDIA driver profile (below) takes priority.");
-            static const char* const kVsync[] = {"Game setting", "Off", "On"};
-            int v = controls::vsync();
-            if (combo("##vsync", &v, kVsync, 3))
-                controls::set_vsync(v);
+            std::string forced;
+            if (driver_vsync(&forced))
+                value_row("V-Sync", "The NVIDIA driver profile forces Vertical Sync for this game (below), so the "
+                                    "game's own V-Sync setting is overridden.",
+                          col::kText, "NVIDIA driver: %s", forced.c_str());
+            else
+                value_row("V-Sync", "Set in the game's own options. The NVIDIA driver can override it in the NVIDIA "
+                                    "app (Vertical sync for this game).",
+                          col::kText, "Game setting");
             rows_end();
         }
     }
@@ -1316,16 +1354,6 @@ static void diagnostics() {
          ec.fg_state.c_str(), ec.fg_dll.c_str(), ec.max_multiplier, f.active ? "on" : "off",
          ec.menu_hidden ? "hidden" : ec.restart_to_hide ? "hidden from the next start" : "shown (recovery)");
     note(col::kMuted, "F10: DLSS capture (kcd_dlss_*_1..4.bmp). Recovery: [ui] replace_encore_menu=0.");
-    bool timing = gpu_timing::enabled();
-    if (rows_begin("##diag")) {
-        row("GPU timing", "Per-pass GPU times above. Costs a little CPU time while on.");
-        if (toggle("##timing", &timing)) {
-            gpu_timing::set_enabled(timing);
-            config().gpu_timing = timing;
-            config_save();
-        }
-        rows_end();
-    }
 }
 
 static void about() {
@@ -1335,106 +1363,20 @@ static void about() {
     note(col::kMuted, "Based on KCD1 Clarity by eonflux7 (MIT).");
     note(col::kMuted, "Frame generation by RTX Encore (SilyNoMeta), controlled through its settings file.");
     note(col::kMuted, "NVIDIA DLSS and Streamline under NVIDIA's licenses. Dear ImGui (MIT), MinHook (BSD 2-Clause).");
+    note(col::kMuted, "Cinzel and EB Garamond fonts (SIL Open Font License 1.1).");
     note(col::kMuted, "Unofficial. Not affiliated with Warhorse Studios, Deep Silver, NVIDIA or the RTX Encore project.");
 }
 
 static void page_advanced() {
-    taa_dlss::Settings& s = taa_dlss::settings();
-    const bool is_dlss = controls::aa() == controls::Aa::Dlss;
-
     section("Controls");
     if (rows_begin("##keys")) {
         row("Menu key", "Opens and closes this window. Click, then press a key (Esc cancels).");
         key_button("menu_key", &config().toggle_key);
+        row("Frame generation key", "Turns frame generation on and off while playing. Click, then press a key; "
+                                    "Backspace clears, Esc cancels.");
+        key_button("fg_key", &config().fg_toggle_key);
         row("Launch hint", "Shows \"Press <menu key> for KCD Smooth Frames\" for a few seconds when the game starts.");
         toggle_setting("##start_hint", &config().start_hint);
-        rows_end();
-    }
-
-    section("Rendering fixes");
-    if (rows_begin("##fixes")) {
-        row("Skip hidden DLAA work", "No DLSS computation while the game's own AA is on screen (about 1 ms per frame). "
-                                     "Frame generation still receives the motion vectors.");
-        if (toggle_setting("##skip", &config().skip_hidden_dlaa))
-            s.skip_hidden_dlaa = config().skip_hidden_dlaa;
-        row("Camera-cut guard", "Blend instead of warping across dialogue cuts and teleports.");
-        if (toggle_setting("##cut", &config().cut_guard))
-            s.cut_guard = config().cut_guard;
-        row("Map and menu vectors", "Still motion vectors on frames without a 3D scene.");
-        if (toggle_setting("##map", &config().map_fix))
-            s.map_fix = config().map_fix;
-        row("Menu detection threshold", "Screen share the interface must cover to count as a menu (pauses frame "
-                                        "generation when Pause in menus is on).");
-        if (ImGui::SliderInt("##cov", &config().encore_menu_coverage, 20, 95, "%d%%")) {
-            hudless::set_menu_suspend(config().encore_menu_suspend, config().encore_menu_coverage / 100.0f,
-                                      static_cast<UINT>(config().encore_menu_draws));
-            config_save();
-        }
-        row("Occluder cleanup", "Camera motion where something moved in front. Applies immediately.");
-        if (toggle_setting("##vclean", &config().velocity_cleanup)) {
-            velocity_mask::set_enabled(config().velocity_cleanup);
-            logf("velocity_mask: occluder cleanup %s (live)", config().velocity_cleanup ? "on" : "off");
-        }
-        if (is_dlss) {
-            row("Edge clamp", "Valid pixels at the right and bottom edges below 100% render resolution (DLSS).");
-            bool clamp = canary::settings().clamp;
-            if (toggle("##clamp", &clamp)) {
-                canary::settings().clamp = clamp;
-                config().edge_clamp = clamp;
-                config_save();
-            }
-            row("Temporal shadow noise", "Lets DLSS smooth shadow sampling noise (DLSS).");
-            if (toggle_setting("##tsn", &config().temporal_shadow_noise))
-                s.temporal_shadow_noise = config().temporal_shadow_noise;
-            row("Coarse shadow noise", "Larger shadow noise tiles below 50% render resolution (DLSS).");
-            if (toggle_setting("##csn", &config().coarse_shadow_noise))
-                s.coarse_shadow_noise = config().coarse_shadow_noise;
-            row("Portrait alignment", "Keeps Henry's inventory portrait in place below 100% render resolution (DLSS).");
-            bool align = ui_depth::enabled();
-            if (toggle("##align", &align))
-                ui_depth::set_enabled(align);
-        }
-        rows_end();
-    }
-    if (!is_dlss)
-        note(col::kMuted, "DLSS-only fixes (edge clamp, shadow noise, portrait alignment) are listed when DLSS is selected.");
-
-    section("Startup settings");
-    if (rows_begin("##startup")) {
-        row_restart("HUD protection", "Keeps text and icons sharp in generated frames (UI recomposition).",
-                    "HUD protection");
-        toggle_setting("##uir", &config().encore_uir);
-        restart_badge();
-        row_restart("16-bit object motion", "Precise motion vectors for moving characters.", "16-bit object motion");
-        toggle_setting("##v16", &config().velocity16);
-        restart_badge();
-        if (encore_uir::fg_stats().active) {
-            controls::EncoreStartup e = controls::encore_startup();
-            bool changed = false;
-            row_restart("Protection tuning", "Frame protection variant: Refined (default) or Classic.",
-                        "Protection tuning");
-            static const char* const kProt[] = {"Refined", "Classic"};
-            static const char* const kProtV[] = {"refined", "classic"};
-            int pr = e.protection == "classic" ? 1 : 0;
-            if (combo("##prot", &pr, kProt, 2)) {
-                e.protection = kProtV[pr];
-                changed = true;
-            }
-            restart_badge();
-            row_restart("3x+ frame pacing", "Who spaces generated frames at 3x and above: Auto, Streamline or the "
-                                            "driver.",
-                        "3x+ pacing");
-            static const char* const kFlip[] = {"Auto", "Streamline", "Driver"};
-            static const char* const kFlipV[] = {"auto", "true", "false"};
-            int fl = e.flip_metering == "true" ? 1 : e.flip_metering == "false" ? 2 : 0;
-            if (combo("##flip", &fl, kFlip, 3)) {
-                e.flip_metering = kFlipV[fl];
-                changed = true;
-            }
-            restart_badge();
-            if (changed)
-                controls::set_encore_startup(e);
-        }
         rows_end();
     }
 
@@ -1448,13 +1390,12 @@ static void page_advanced() {
 
 enum class Page { Graphics, FrameGen, Display, Advanced, Count };
 static Page g_page = Page::Graphics;
-static bool g_page_jump;
 
 // Status card: small caption over a value; click = go to its page.
 static void stat_card(const char* id, const char* caption, const char* value, const ImVec4& vc, const char* tip,
                       Page page, float w) {
     const float s = g_ui_scale;
-    const float h = g_font_body->FontSize + g_font_head->FontSize + 16 * s;
+    const float h = g_font_caps->FontSize * 0.72f + g_font_head->FontSize * 1.08f + 21 * s;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushID(id);
     const bool clicked = ImGui::InvisibleButton("##card", ImVec2(w, h));
@@ -1462,17 +1403,20 @@ static void stat_card(const char* id, const char* caption, const char* value, co
     ImGui::PopID();
     tooltip(tip);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h),
-                      ImGui::GetColorU32(hov ? ImVec4(1, 1, 1, 0.075f) : ImVec4(1, 1, 1, 0.04f)), 7 * s);
-    dl->PushClipRect(p, ImVec2(p.x + w - 8 * s, p.y + h), true);
-    dl->AddText(g_font_body, g_font_body->FontSize * 0.9f, ImVec2(p.x + 12 * s, p.y + 6 * s),
-                ImGui::GetColorU32(col::kMuted), caption);
-    dl->AddText(g_font_head, g_font_head->FontSize, ImVec2(p.x + 12 * s, p.y + 9 * s + g_font_body->FontSize * 0.9f),
-                ImGui::GetColorU32(vc), value);
+    // A dark inset plate with a gold rule on top; the caption in small engraved capitals.
+    const ImVec2 q(p.x + w, p.y + h);
+    dl->AddRectFilledMultiColor(p, q, u32(col::kFrame, hov ? 0.95f : 0.70f), u32(col::kFrame, hov ? 0.95f : 0.70f),
+                                u32(col::kSide, 0.9f), u32(col::kSide, 0.9f));
+    dl->AddRect(p, q, u32(hov ? col::kAccent : col::kAccentDim, hov ? 0.75f : 0.40f), 2 * s);
+    dl->AddLine(ImVec2(p.x + 1, p.y + 1), ImVec2(q.x - 1, p.y + 1), u32(col::kAccent, hov ? 0.7f : 0.35f));
+    dl->PushClipRect(p, ImVec2(q.x - 8 * s, q.y), true);
+    const float cap = g_font_caps->FontSize * 0.72f;
+    dl->AddText(g_font_caps, cap, ImVec2(p.x + 12 * s, p.y + 8 * s), u32(col::kMuted), caption);
+    dl->AddText(g_font_head, g_font_head->FontSize * 1.08f, ImVec2(p.x + 12 * s, p.y + 11 * s + cap),
+                u32(vc), value);
     dl->PopClipRect();
     if (clicked) {
         g_page = page;
-        g_page_jump = true;
     }
 }
 
@@ -1527,8 +1471,8 @@ static void restart_banner(const std::string& pending) {
     const float th = ImGui::CalcTextSize(text, nullptr, false, w - pad.x * 2).y;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + th + pad.y * 2), ImGui::GetColorU32(with_alpha(col::kWarn, 0.13f)), 7 * s);
-    dl->AddRect(p, ImVec2(p.x + w, p.y + th + pad.y * 2), ImGui::GetColorU32(with_alpha(col::kWarn, 0.45f)), 7 * s);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + th + pad.y * 2), ImGui::GetColorU32(with_alpha(col::kWarn, 0.10f)), 2 * s);
+    dl->AddRect(p, ImVec2(p.x + w, p.y + th + pad.y * 2), ImGui::GetColorU32(with_alpha(col::kWarn, 0.45f)), 2 * s);
     const ImVec2 local = ImGui::GetCursorPos();
     ImGui::SetCursorPos(ImVec2(local.x + pad.x, local.y + pad.y));
     ImGui::PushStyleColor(ImGuiCol_Text, col::kWarn);
@@ -1540,19 +1484,112 @@ static void restart_banner(const std::string& pending) {
     ImGui::Dummy(ImVec2(w, th + pad.y * 2));
 }
 
+// Tabs in engraved capitals across the top, like the game's options screen: the chosen one in gold with a short
+// underline and a diamond, the others in parchment. Returns the page to draw.
+static Page page_tabs() {
+    const float s = g_ui_scale;
+    static const char* const kTabs[] = {"Graphics", "Frame Generation", "Display", "Advanced"};
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float pad_x = 14 * s, h = g_font_caps->FontSize + 16 * s;
+    const ImVec2 row0 = ImGui::GetCursorScreenPos();
+    const float row_w = ImGui::GetContentRegionAvail().x;
+    // Shrink the padding if the window is too narrow for all four at full size.
+    float text_w = 0;
+    for (const char* t : kTabs)
+        text_w += g_font_caps->CalcTextSizeA(g_font_caps->FontSize, FLT_MAX, 0, t).x;
+    const int n = static_cast<int>(Page::Count);
+    const float px = std::clamp((row_w - text_w) / (2.0f * n), 4 * s, pad_x);
+    for (int i = 0; i < n; ++i) {
+        const Page page = static_cast<Page>(i);
+        const ImVec2 ts = g_font_caps->CalcTextSizeA(g_font_caps->FontSize, FLT_MAX, 0, kTabs[i]);
+        if (i)
+            ImGui::SameLine(0, 0);
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("##tab", ImVec2(ts.x + 2 * px, h)))
+            g_page = page;
+        const bool hov = ImGui::IsItemHovered();
+        ImGui::PopID();
+        const bool sel = g_page == page;
+        if (hov && !sel)
+            dl->AddRectFilledMultiColor(p, ImVec2(p.x + ts.x + 2 * px, p.y + h), u32(col::kAccent, 0.0f),
+                                        u32(col::kAccent, 0.0f), u32(col::kAccent, 0.07f), u32(col::kAccent, 0.07f));
+        const ImVec4 tc = sel ? col::kAccent : hov ? col::kText : col::kMuted;
+        dl->AddText(g_font_caps, g_font_caps->FontSize, ImVec2(p.x + px, p.y + (h - ts.y) * 0.5f - 2 * s), u32(tc),
+                    kTabs[i]);
+        if (sel) {
+            const float y = p.y + h - 3 * s, cx = p.x + px + ts.x * 0.5f;
+            ornament_line(dl, ImVec2(p.x + px * 0.5f, y), ImVec2(p.x + ts.x + px * 1.5f, y), 1.0f, false);
+            const float r = 3 * s;
+            dl->AddQuadFilled(ImVec2(cx, y - r), ImVec2(cx + r, y), ImVec2(cx, y + r), ImVec2(cx - r, y),
+                              u32(col::kAccent));
+        }
+    }
+    const float y = ImGui::GetCursorScreenPos().y;
+    dl->AddLine(ImVec2(row0.x, y), ImVec2(row0.x + row_w, y), u32(col::kAccentDim, 0.45f));
+    ImGui::Dummy(ImVec2(0, 4 * s));
+    return g_page;
+}
+
+// The window: a full-screen shade behind it (a pause screen, faded in), a dark panel with a double gold frame and
+// corner marks, the title in engraved capitals over an ornamental rule, the status plates, the tabs, the page and
+// a footer with the key hint.
 static void draw_menu_window() {
     const float s = g_ui_scale;
     ImGuiIO& io = ImGui::GetIO();
-    ImGui::SetNextWindowSize(ImVec2(std::min(780 * s, io.DisplaySize.x - 40), std::min(640 * s, io.DisplaySize.y - 40)),
+
+    // Fade in over ~140 ms each time the menu opens (it is only drawn while open, so a gap in frames = reopened).
+    static int last_frame = -10;
+    static double opened_at;
+    if (ImGui::GetFrameCount() != last_frame + 1)
+        opened_at = ImGui::GetTime();
+    last_frame = ImGui::GetFrameCount();
+    const float fade = std::clamp(float(ImGui::GetTime() - opened_at) / 0.14f, 0.0f, 1.0f);
+    const float ease = fade * fade * (3.0f - 2.0f * fade);
+
+    ImDrawList* bg = ImGui::GetBackgroundDrawList();
+    bg->AddRectFilledMultiColor(ImVec2(0, 0), io.DisplaySize, IM_COL32(6, 4, 2, int(120 * ease)),
+                                IM_COL32(6, 4, 2, int(120 * ease)), IM_COL32(4, 3, 2, int(185 * ease)),
+                                IM_COL32(4, 3, 2, int(185 * ease)));
+
+    ImGui::SetNextWindowSize(ImVec2(std::min(820 * s, io.DisplaySize.x - 40), std::min(680 * s, io.DisplaySize.y - 40)),
                              ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(560 * s, io.DisplaySize.x), std::min(420 * s, io.DisplaySize.y)),
+    ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(580 * s, io.DisplaySize.x), std::min(440 * s, io.DisplaySize.y)),
                                         io.DisplaySize);
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_FirstUseEver,
                             ImVec2(0.5f, 0.5f));
-    ImGui::PushStyleColor(ImGuiCol_TitleBg, col::kSide);
-    ImGui::PushStyleColor(ImGuiCol_TitleBgActive, col::kSide);
-    ImGui::Begin("KCD Smooth Frames###main", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
-    ImGui::PopStyleColor(2);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.35f + 0.65f * ease);
+    ImGui::Begin("KCD Smooth Frames###main", nullptr,
+                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+    // Frame: outer gold line, inner faint line, corner marks.
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 a = ImGui::GetWindowPos();
+        const ImVec2 b(a.x + ImGui::GetWindowWidth(), a.y + ImGui::GetWindowHeight());
+        const float in = 5 * s;
+        dl->AddRectFilledMultiColor(a, ImVec2(b.x, a.y + 90 * s), u32(col::kAccent, 0.05f), u32(col::kAccent, 0.05f),
+                                    u32(col::kAccent, 0.0f), u32(col::kAccent, 0.0f));
+        dl->AddRect(ImVec2(a.x + 0.5f, a.y + 0.5f), ImVec2(b.x - 0.5f, b.y - 0.5f), u32(col::kAccentDim, 0.85f), 2 * s);
+        dl->AddRect(ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in), u32(col::kAccentDim, 0.30f), 1 * s);
+        corner_marks(dl, ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in), 18 * s, u32(col::kAccent, 0.9f));
+    }
+
+    // Title over an ornamental rule.
+    {
+        const char* title = "KCD Smooth Frames";
+        ImGui::PushFont(g_font_big);
+        const float tw = ImGui::CalcTextSize(title).x;
+        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - tw) * 0.5f);
+        ImGui::TextColored(col::kAccent, "%s", title);
+        ImGui::PopFont();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float w = ImGui::GetContentRegionAvail().x;
+        ornament_line(ImGui::GetWindowDrawList(), ImVec2(p.x + w * 0.18f, p.y + 2 * s),
+                      ImVec2(p.x + w * 0.82f, p.y + 2 * s), 1.0f, true);
+        ImGui::Dummy(ImVec2(0, 12 * s));
+    }
 
     status_cards();
     const std::string pending = restart_pending_all();
@@ -1563,47 +1600,38 @@ static void draw_menu_window() {
     const sym::Status& ss = sym::status();
     if (ss.missing)
         note(col::kBad, "%d engine functions not found: inactive (unsupported game version?)", ss.missing);
-    ImGui::Dummy(ImVec2(0, 4 * s));
+    ImGui::Dummy(ImVec2(0, 6 * s));
 
-    // Tabs.
-    const float footer_h = ImGui::GetTextLineHeightWithSpacing() + 8 * s;
-    if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
-        static const char* const kTabs[] = {"Graphics", "Frame Generation", "Display", "Advanced"};
-        for (int i = 0; i < static_cast<int>(Page::Count); ++i) {
-            const ImGuiTabItemFlags fl = g_page_jump && g_page == static_cast<Page>(i) ? ImGuiTabItemFlags_SetSelected : 0;
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(16 * s, 7 * s));
-            ImGui::PushFont(g_font_head);
-            const bool open = ImGui::BeginTabItem(kTabs[i], nullptr, fl);
-            ImGui::PopFont();
-            ImGui::PopStyleVar();
-            if (open) {
-                if (!g_page_jump)
-                    g_page = static_cast<Page>(i);
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4 * s, 2 * s));
-                ImGui::BeginChild("##page", ImVec2(0, -footer_h), ImGuiChildFlags_AlwaysUseWindowPadding);
-                ImGui::PopStyleVar();
-                switch (static_cast<Page>(i)) {
-                case Page::Graphics: page_graphics(); break;
-                case Page::FrameGen: page_frame_generation(); break;
-                case Page::Display: page_display(); break;
-                case Page::Advanced: page_advanced(); break;
-                default: break;
-                }
-                ImGui::Dummy(ImVec2(0, 6 * s));
-                ImGui::EndChild();
-                ImGui::EndTabItem();
-            }
-        }
-        g_page_jump = false;
-        ImGui::EndTabBar();
+    const Page page = page_tabs();
+    const float footer_h = ImGui::GetTextLineHeightWithSpacing() + 12 * s;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4 * s, 2 * s));
+    ImGui::BeginChild("##page", ImVec2(0, -footer_h), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleVar();
+    switch (page) {
+    case Page::Graphics: page_graphics(); break;
+    case Page::FrameGen: page_frame_generation(); break;
+    case Page::Display: page_display(); break;
+    case Page::Advanced: page_advanced(); break;
+    default: break;
     }
+    ImGui::Dummy(ImVec2(0, 6 * s));
+    ImGui::EndChild();
 
-    // Footer: the key hint.
-    ImGui::Separator();
-    ImGui::TextDisabled("%s closes this window  \xC2\xB7  settings save automatically",
-                        key_name(config().toggle_key).c_str());
+    // Footer: the key hint, centred under a rule.
+    {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float w = ImGui::GetContentRegionAvail().x;
+        ornament_line(ImGui::GetWindowDrawList(), ImVec2(p.x, p.y + 3 * s), ImVec2(p.x + w, p.y + 3 * s), 0.8f, false);
+        ImGui::Dummy(ImVec2(0, 8 * s));
+        char hint[160];
+        snprintf(hint, sizeof(hint), "%s closes this menu  \xC2\xB7  settings save automatically",
+                 key_name(config().toggle_key).c_str());
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (w - ImGui::CalcTextSize(hint).x) * 0.5f));
+        ImGui::TextDisabled("%s", hint);
+    }
     capture_key();
     ImGui::End();
+    ImGui::PopStyleVar();
 }
 
 bool visible() { return g_menu_visible && g_drawn; }
@@ -1614,6 +1642,12 @@ void begin_frame() {
         g_menu_visible = config().show_on_start;
         first = false;
         startup_values();  // what this session runs with, before anything can change it
+        if (config().vsync_to_game && controls::vsync() != 0) {  // config_rev 4: V-Sync is the game's (or driver's)
+            logf("overlay: V-Sync override (%s) cleared: the game's own V-Sync setting applies",
+                 controls::vsync() == 1 ? "off" : "on");
+            controls::set_vsync(0);
+        }
+        config().vsync_to_game = false;
     }
     ++g_frame_serial;
     poll_key(config().toggle_key, &g_menu_key_down, &g_menu_visible);

@@ -1,6 +1,6 @@
 # Third-party components
 
-None of these are committed to this repository. CMake downloads them at configure time and checks their SHA-256
+Not committed to this repository. CMake downloads them at configure time and checks their SHA-256
 hashes (pinned in `CMakeLists.txt` and `cmake/dlss-sdk-*.sha256`).
 
 | Component | Version | License | Source |
@@ -9,6 +9,13 @@ hashes (pinned in `CMakeLists.txt` and `cmake/dlss-sdk-*.sha256`).
 | Dear ImGui | v1.91.5 | MIT | https://github.com/ocornut/imgui |
 | miniz (setup only) | 3.0.2 | MIT | https://github.com/richgel999/miniz |
 | NVIDIA DLSS SDK (NGX) | v310.9.1 | NVIDIA RTX SDKs license (`LICENSE.txt` in the SDK) | https://github.com/NVIDIA/DLSS |
+
+Committed here and built into dinput8.dll as resources (the menu's fonts; details in `third_party/fonts/README.md`):
+
+| Component | License | Source |
+|---|---|---|
+| Cinzel (Bold, Latin subset) | SIL Open Font License 1.1 (`third_party/fonts/OFL-Cinzel.txt`) | https://github.com/NDISCOVER/Cinzel |
+| EB Garamond (Medium, Bold, Latin subset) | SIL Open Font License 1.1 (`third_party/fonts/OFL-EBGaramond.txt`) | https://github.com/octaviopardo/EBGaramond12 |
 
 Downloaded by the installer at install time, never included in this repository or its releases (official sources,
 SHA-256 pinned in `installer/setup.cpp` and `tools/Install-KCDSmoothFrames.ps1`):

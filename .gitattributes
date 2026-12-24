@@ -8,5 +8,6 @@ release/*.txt text eol=crlf
 
 # Binary
 *.png binary
+*.ttf binary
 *.dll binary
 *.exe binary

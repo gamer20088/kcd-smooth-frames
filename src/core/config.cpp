@@ -87,6 +87,9 @@ void config_load(const std::wstring& path) {
     // with RTX Encore's own settings file or belonged to retired experiments are removed: arch_spoof (failed
     // experiment), fg_multiplier (DLSS-G-only override: Encore then presented fewer frames than DLSS-G generated),
     // reflex_mode / fps_limit / vsync and [game] max_fps (now RTX Encore's file and Clarity's own limiter).
+    // Revision 4: the menu has no V-Sync control any more (V-Sync is the game's setting, or the NVIDIA driver's):
+    // a V-Sync override left in RTX Encore's file is cleared once, at the overlay's first frame.
+    g_config.vsync_to_game = geti(L"ui", L"config_rev", 1) < 4;
     if (geti(L"ui", L"config_rev", 1) < 2 && g_config.toggle_key == VK_F8) {
         g_config.toggle_key = VK_DELETE;
         logf("config: menu key moved from F8 to Delete");
@@ -149,7 +152,7 @@ void config_save() {
     puti(L"ui", L"fg_toggle_key", static_cast<int>(g_config.fg_toggle_key));
     puti(L"ui", L"fps_corner", g_config.fps_corner);
     puti(L"limiter", L"fps", g_config.limiter_fps);
-    puti(L"ui", L"config_rev", 3);
+    puti(L"ui", L"config_rev", 4);
 }
 
 }  // namespace kc

@@ -49,5 +49,6 @@ KCD Smooth Frames (formerly KCD NativeFG) is MIT licensed and based on KCD1 Clar
 (https://github.com/SilyNoMeta/rtx-encore), not included. NVIDIA DLSS, DLSS Frame Generation,
 Reflex and Streamline under NVIDIA's licenses; no NVIDIA files are included. Built with the
 NVIDIA DLSS SDK, Dear ImGui (MIT) and MinHook (BSD 2-Clause); the setup uses miniz (MIT).
+Menu fonts: Cinzel and EB Garamond (SIL Open Font License 1.1).
 License texts are in the licenses folder.
 Source and bug reports: https://github.com/gamer20088/kcd-smooth-frames
