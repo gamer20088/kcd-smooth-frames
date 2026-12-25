@@ -76,7 +76,7 @@ live. F10 saves the HUD-less image and the UI layers of the current frame as BMP
 checked against its SHA-256 at run time. It downloads the frame generation runtime and NVIDIA Streamline from their
 official GitHub releases with WinHTTP, checks each zip and each extracted file against pinned SHA-256 values
 (BCrypt), and writes files through a temporary file and an atomic rename. Replaced files go to
-`Bin\Win64\.kcd-encore	x\<time>\`, recorded in `.kcd-encore\manifest.json` (the same format as
+`Bin\Win64\.kcd-encore\tx\<time>\`, recorded in `.kcd-encore\manifest.json` (the same format as
 `tools/Install-KCDSmoothFrames.ps1`, so either tool can update or remove the other's install). Another mod's
 `dinput8.dll` or `version.dll` is only replaced after the user agrees; an older copy of this mod is updated in
 place. Command line for testing: `--status | --install | --uninstall | --rollback [--game <dir>] [--log <file>]`.

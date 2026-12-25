@@ -1,78 +1,100 @@
 # KCD Smooth Frames
 
-*Formerly KCD NativeFG.*
+**DLSS, DLAA, frame generation and HDR for Kingdom Come: Deliverance**, the first game (2018).
 
-Adds **DLSS**, **DLAA**, **frame generation** and **native HDR** to **Kingdom Come: Deliverance** (the first game, DirectX 11), with
-an in-game menu on the **Delete** key.
+### [Download the latest version](../../releases/latest)
 
-Unofficial. Not affiliated with Warhorse Studios, Deep Silver or NVIDIA.
+The game came out without any of these. This mod adds them, with a menu you open in game with the **Delete** key.
+It changes how the game is drawn, not how it plays, and it doesn't edit the game's own files.
+
+| Graphics | Display |
+| --- | --- |
+| ![Graphics page: anti-aliasing method, render quality, texture sharpness](docs/images/menu-graphics.png) | ![Display page: HDR switch, image and menu brightness](docs/images/menu-display.png) |
+
+*The in-game menu, with example settings.*
 
 ## What it does
 
-- **DLAA or DLSS** in place of the game's anti-aliasing: sharper, steadier image, or more FPS with DLSS
-  (Quality, Balanced, Performance, Ultra Performance). It always uses DLSS model E, which looks best in this game.
-  Prefer the game's own anti-aliasing? Pick **Game AA** and it stays in charge.
-- **Frame generation** (2x to 6x, or Dynamic toward a target FPS) using the game's real motion data, so movement
-  looks clean.
-- **Native HDR** (optional): the sun, sky, fire and reflections keep the brightness the game normally cuts off, up to
-  what your display can show. Separate brightness for the world and for menus.
-- **No warped HUD:** the compass, icons and interaction text stay sharp while frames are generated.
-- **Pauses by itself** on the map, inventory, menus and loading screens.
-- **In-game menu** (Delete) styled to fit the game: graphics, frame generation, FPS limit, NVIDIA Reflex, FPS counter.
-  Changes save automatically. V-Sync stays the game's own setting (or your NVIDIA driver's).
-- Handles Windows display scaling (tested at 125 %).
+| Feature | What you get |
+| --- | --- |
+| **DLSS** | More FPS. The game renders at a lower resolution and DLSS rebuilds the full image. |
+| **DLAA** | The best image. Full resolution, with cleaner and steadier edges than the game's own anti-aliasing. |
+| **Frame generation** | Smoother motion. Adds generated frames between the real ones (2x to 6x, or automatic toward a target FPS). |
+| **HDR** | Brighter sun, sky, fire and reflections on an HDR display, with separate brightness for the world and the menus. |
+| **Extras** | FPS limit, FPS counter, NVIDIA Reflex and texture sharpness. |
 
-## Requirements
+Frame generation uses the game's real motion data, keeps the HUD sharp, and pauses by itself on the map, in the
+inventory, in menus and on loading screens.
 
-- Kingdom Come: Deliverance, Steam version 1.9.x.
-- An NVIDIA RTX graphics card with a recent driver, Hardware-accelerated GPU scheduling on.
+Every feature is optional. Prefer the game's own anti-aliasing? Pick **Game AA**.
+
+## What you need
+
+- Kingdom Come: Deliverance, Steam version 1.9.x
+- An NVIDIA RTX graphics card with a recent driver
+- Hardware-accelerated GPU scheduling switched on in Windows (for frame generation)
+- For HDR: an HDR display
 
 ## Install
 
 1. Close the game.
 2. Download **`KCD-Smooth-Frames-Setup.exe`** from the [latest release](../../releases/latest) and run it.
-3. It finds the game through Steam (or click **Browse**), then click **Install**. The mod is inside the setup; it
-   downloads only the frame generation runtime and NVIDIA's files from their official releases and checks each file
-   against a pinned SHA-256. Anything it replaces is backed up. No admin rights needed.
-4. Start the game, **restart it once** (the first start sets things up), then press **Delete**.
+3. Click **Install**. If the game isn't found by itself, click **Browse** and pick its folder.
+4. Start the game, then **restart it once**. The first start sets things up.
+5. Press **Delete** in game to open the menu. Changes save by themselves.
 
-**Update:** run the new version's setup and click **Update** (your settings are kept).
-**Uninstall:** run the setup and click **Uninstall**: the game folder goes back to exactly how it was.
+**Windows says "Windows protected your PC"?** The setup is new and not code-signed. Click **More info > Run anyway**.
 
-Windows may show "Windows protected your PC" for the setup because it is new and not code-signed: click
-**More info > Run anyway**. The setup is built from the source in [`installer/`](installer/), and its SHA-256 is in
-`SHA256SUMS.txt` on the release page.
+**Update:** run the new setup and click **Update**. Your settings are kept.
 
-Prefer a script? `tools/Install-KCDSmoothFrames.ps1` does the same from PowerShell
-(`powershell -ExecutionPolicy Bypass -File .\Install-KCDSmoothFrames.ps1`).
+**Uninstall:** run the setup and click **Uninstall**. It removes the mod and restores any files it replaced. Only your
+settings file (`kcd_clarity.ini`) and logs stay behind; you can delete them.
 
-**Can't be combined with** other mods that use a `dinput8.dll` (Ultimate ASI Loader, the full KCD1 Clarity).
+<details>
+<summary>What the setup downloads, and installing with a script</summary>
 
-## HDR
+The mod itself is inside the setup. The setup downloads the frame generation runtime and NVIDIA's files from their
+official releases and checks each one against a fixed SHA-256. It backs up anything it replaces and needs no admin
+rights. Its source is in [`installer/`](installer/), and its own SHA-256 is in `SHA256SUMS.txt` on the release page.
 
-1. Switch HDR on in Windows for the game's display **before** starting the game (Win+Alt+B).
-2. In game: **Delete > Display > HDR**. The switch works live, so you can compare.
-3. Set **Image brightness** (the world) and **Menu brightness** (inventory, map, menus, HUD) to taste.
+`Install-KCDSmoothFrames.ps1` on the release page does the same from PowerShell:
 
-Turn off RTX HDR, Windows Auto HDR and other HDR mods for this game: two at once look wrong. If HDR can't start, the game
-runs as usual and the menu says why.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Install-KCDSmoothFrames.ps1
+```
+
+</details>
+
+## Which settings should I use?
+
+- **Best image:** DLAA.
+- **More FPS:** DLSS, starting with Quality.
+- **Smoother motion:** add frame generation at 2x to either one.
+
+### Turning on HDR
+
+1. Switch HDR on in Windows **before** starting the game (Win+Alt+B).
+2. In game, open **Delete > Display** and switch on **HDR**.
+3. Set **Image brightness** for the world and **Menu brightness** for the inventory, map, menus and HUD.
+
+Turn off RTX HDR, Windows Auto HDR and other HDR mods for this game. Two at once look wrong.
 
 ## Problems?
 
-- Look in `Bin\Win64\kcd_clarity.log`, or **Advanced > Diagnostics** in the menu: it says what loaded and why
-  something is off.
-- Wrong resolution until you alt-tab, or the game's menus ignore the mouse: the log should say
-  `dpi: set to system DPI-aware`.
-- When reporting a bug, attach every `.log` file from `Bin\Win64` and its subfolders.
+- **Something is off or missing:** open **Delete > Advanced > Diagnostics**. It shows what is running.
+- **Another mod stopped working:** this one can't be combined with mods that use their own `dinput8.dll`, such as
+  Ultimate ASI Loader or the full KCD1 Clarity.
+- **Still stuck?** [Open an issue](../../issues/new/choose) and attach every `.log` file from `Bin\Win64` in the game
+  folder.
 
-Known limits: tested on an RTX 3080 Ti at 2560x1440. 2x and 3x frame generation are verified in play, 4x and above
-are not. Multiplier changes apply right away.
+**Tested on** an RTX 3080 Ti at 2560x1440. Frame generation is checked in play at 2x and 3x, not yet at 4x and above.
 
-## Building
+## More
 
-Visual Studio 2022 (or Build Tools) with C++ x64. Run `build.cmd` (output `build\dinput8.dll`), then
-`installer\build.cmd` (output `installer\build\KCD-Smooth-Frames-Setup.exe`, with the DLL inside). How it works inside:
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- [Changelog](CHANGELOG.md): what changed in each version
+- [How it works](docs/ARCHITECTURE.md): the technical side
+- [Building](docs/BUILDING.md): compile it yourself, and what is in each folder
+- [Third-party parts](THIRD_PARTY.md): versions and licenses
 
 ## Credits and licenses
 
@@ -88,6 +110,7 @@ Visual Studio 2022 (or Build Tools) with C++ x64. Run `build.cmd` (output `build
   [EB Garamond](https://github.com/octaviopardo/EBGaramond12), SIL Open Font License 1.1
   (texts in [third_party/fonts](third_party/fonts)).
 
-Details: [THIRD_PARTY.md](THIRD_PARTY.md). Version history: [CHANGELOG.md](CHANGELOG.md).
+This mod was called KCD NativeFG before v2.1.0. It is unofficial and not affiliated with Warhorse Studios, Deep Silver or
+NVIDIA.
 
 Kingdom Come: Deliverance © Warhorse Studios / Deep Silver. This repository contains none of the game's files.

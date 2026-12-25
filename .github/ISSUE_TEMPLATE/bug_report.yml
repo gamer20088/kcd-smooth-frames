@@ -1,0 +1,35 @@
+name: Report a problem
+description: Something doesn't work or looks wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: What you did, what you expected and what you got. A screenshot helps for picture problems.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Mod version
+      placeholder: v2.3.0
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: Graphics card, driver version and resolution
+      placeholder: RTX 3080 Ti, 2560x1440, driver version
+    validations:
+      required: true
+  - type: input
+    id: settings
+    attributes:
+      label: Settings
+      description: Anti-aliasing method, frame generation multiplier, and HDR on or off.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log files
+      description: Drag in every .log file from Bin\Win64 in the game folder and its subfolders. They can contain folder paths with your Windows user name.

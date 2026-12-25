@@ -1,0 +1,10 @@
+name: Suggest something
+description: An idea for the mod
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like, and why?
+    validations:
+      required: true
