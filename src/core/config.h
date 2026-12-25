@@ -27,7 +27,8 @@ struct Config {
     std::wstring dump_shaders;  // [dlss] dump_shaders: DXBC hashes to write out (diagnostic, read only, empty = off)
     bool gpu_timing = true;  // [diagnostics] gpu_timing: per-segment GPU timestamps for the F8 statistics
     bool ui_depth_alignment = true;
-    int dlss_preset = 5;       // NGX render preset: always E (CNN), the best one for this game; not a setting
+    static constexpr int kPresetE = 5, kPresetM = 13;
+    int dlss_preset = kPresetE;  // NGX render preset. [dlss] new_model: 0 = E (CNN, light), 1 = M (for RTX 40/50)
     bool velocity16 = true;    // [dlss] velocity16: object motion vectors at 16 bits (restart to change)
     bool velocity_cleanup = true;  // [dlss] velocity_cleanup: camera motion on occluders (velocity_mask)
     bool force_halton = true;  // [dlss] force_halton: r_AntialiasingTAAPattern 8, only while output = 1

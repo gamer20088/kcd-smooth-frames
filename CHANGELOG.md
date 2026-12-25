@@ -1,5 +1,16 @@
 # Changelog
 
+## v2.3.1
+
+**A choice of DLSS model for newer cards.**
+
+- New setting **Delete > Graphics > DLSS model**, for both DLSS and DLAA. It switches live:
+  - **Standard** (model E): light, and still the default for everyone.
+  - **New** (model M): NVIDIA's newer kind of model, meant for RTX 40 and 50 cards. Not yet tested on those cards;
+    feedback is welcome.
+- New is slow on RTX 20 and 30 cards, and the menu says so. On an RTX 3080 Ti at 2560x1440 it took 5.7 ms per frame with
+  DLAA, against 0.5 ms for Standard.
+
 ## v2.3.0
 
 **Native HDR, and a simpler choice of anti-aliasing.**

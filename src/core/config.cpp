@@ -74,6 +74,7 @@ void config_load(const std::wstring& path) {
         return static_cast<int>(GetPrivateProfileIntW(sec, key, def, f));
     };
     g_config.skip_hidden_dlaa = geti(L"performance", L"skip_hidden_dlaa", g_config.skip_hidden_dlaa) != 0;
+    g_config.dlss_preset = geti(L"dlss", L"new_model", 0) ? Config::kPresetM : Config::kPresetE;
     g_config.stable_menus = geti(L"dlss", L"stable_menus", g_config.stable_menus) != 0;
     g_config.dlaa_motion_blur = geti(L"dlss", L"dlaa_motion_blur", g_config.dlaa_motion_blur) != 0;
     g_config.encore_fg_enabled = geti(L"encore", L"fg_enabled", g_config.encore_fg_enabled) != 0;
@@ -102,7 +103,7 @@ void config_load(const std::wstring& path) {
         WritePrivateProfileStringW(L"encore", k, nullptr, f);
     WritePrivateProfileStringW(L"game", nullptr, nullptr, f);
     WritePrivateProfileStringW(L"general", L"native_aa", nullptr, f);  // the game's own setting now
-    WritePrivateProfileStringW(L"dlss", L"preset", nullptr, f);        // always E now
+    WritePrivateProfileStringW(L"dlss", L"preset", nullptr, f);        // new_model now
     WritePrivateProfileStringW(L"limiter", L"target", nullptr, f);  // one control now
     logf("config: %ls: mode %d, output %s, preset %d, velocity16 %d, velocity_cleanup %d, force_halton %d, cut_guard %d, "
          "map_fix %d, encore uir %d menu_detection %d ui_input %d menu_suspend %d menu_coverage %d menu_draws %d options_detour %d", f,
@@ -149,6 +150,7 @@ void config_save() {
         WritePrivateProfileStringW(sec, key, std::to_wstring(v).c_str(), f);
     };
     puti(L"performance", L"skip_hidden_dlaa", g_config.skip_hidden_dlaa);
+    puti(L"dlss", L"new_model", g_config.dlss_preset == Config::kPresetM);
     puti(L"dlss", L"stable_menus", g_config.stable_menus);
     puti(L"dlss", L"dlaa_motion_blur", g_config.dlaa_motion_blur);
     puti(L"encore", L"fg_enabled", g_config.encore_fg_enabled);
