@@ -26,7 +26,9 @@
 #include "game/renderer.h"
 #include "renderer/canary.h"
 #include "renderer/gpu_timing.h"
+#include "renderer/hdr.h"
 #include "hooks/d3d11_hooks.h"
+#include "hooks/hdr_output.h"
 #include "hooks/present.h"
 #include "renderer/hudless.h"
 #include "renderer/shader_dump.h"
@@ -159,8 +161,13 @@ static DWORD WINAPI init_thread(LPVOID) {
     encore_uir::set_inputs(config().encore_uir);
     encore_uir::set_fg_enabled(config().encore_fg_enabled);
     encore_uir::set_options_detour(config().encore_options_detour);
-    hudless::set_enabled(config().mode && (config().encore_uir || config().encore_menu_suspend) &&
-                         encore_uir::install());
+    // First: the game must not get a swap chain before this is in place.
+    hdr_output::install({config().hdr_output && config().mode != 0, config().hdr_enabled, config().hdr_paper_white,
+                         config().hdr_menu_white, config().hdr_peak},
+                        (dir + L"kcd_clarity.ini").c_str());
+    const bool encore_inputs =
+        config().mode && (config().encore_uir || config().encore_menu_suspend) && encore_uir::install();
+    hudless::set_enabled(encore_inputs || hdr::active());  // HDR turns it on as well, when the game's window appears
     encore_config::set_path(encore_uir::jsonc_path());
     encore::init(config().replace_encore_menu);  // RTX Encore as an invisible backend (encore/backend.h)
     frame_limiter::configure(config().limiter_fps);
@@ -169,6 +176,9 @@ static DWORD WINAPI init_thread(LPVOID) {
     install_end_frame_hook();
     if (d3d11::install())
         game::install_hooks();  // before the game creates its shaders
+    hdr_output::hooks_done();
+    if (hdr_output::requested())
+        hdr::prepare();  // compiles shaders: after every hook that must be in place before the game's window
     nv_drs::load(L"KingdomCome.exe");  // NVIDIA driver profile, read only (menu and log); after the hooks
     // Installed last: the game may raise and handle its own exceptions during startup.
     install_crash_logger();

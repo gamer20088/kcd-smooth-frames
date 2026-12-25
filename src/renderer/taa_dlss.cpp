@@ -19,6 +19,7 @@
 #include "game/aa_mode.h"
 #include "game/symbols.h"
 #include "game/renderer.h"
+#include "renderer/hdr.h"
 #include "renderer/hudless.h"
 #include "renderer/mip_bias.h"
 #include "renderer/screen_size_fix.h"
@@ -50,6 +51,7 @@ Texture2D<float4> InColour : register(t0);
 Texture2D<float>  InDepth  : register(t1);
 Texture2D<float2> InVel    : register(t2);
 Texture2D<float>  VelDepth : register(t3);  // depth right after the moving objects (velocity_mask)
+Texture2D<float4> Excess   : register(t4);  // native HDR: light the tone mapper cut, its luminance in alpha (unbound: 0)
 cbuffer Engine : register(b0) { float4 E[256]; };  // the engine's constant buffer with mReprojection
 cbuffer Params : register(b1) {
     uint  ReprojReg;   // float4 register of mReprojection in Engine
@@ -133,7 +135,12 @@ float2 prepare(uint2 id) {
         mv = 0.0;
     OutMv[id] = mv * MvSign;
     OutDepth[id] = clamp(depth, 1e-6, 1.0 - 1e-6);  // reversed Z: the sky is exactly 0
-    OutColour[id] = InColour.Load(p);
+    float4 colour = InColour.Load(p);
+    // The engine's edge smoothing ran since the excess was taken: where it darkened a pixel, scale the excess along.
+    float4 excess = Excess.Load(p);
+    const float eps = 1.0 / 255.0;
+    colour.rgb += excess.rgb * saturate((dot(colour.rgb, float3(0.2126, 0.7152, 0.0722)) + eps) / (excess.a + eps));
+    OutColour[id] = colour;
     // Sky bias experiment ([dlss] sky_bias): the sky is the far plane, so its clouds and haze drift with no motion
     // vector; telling DLSS to lean on the current frame there trades a ghost trail for slightly less smoothing on a
     // surface with little detail. Unbound (writes dropped) while off.
@@ -832,7 +839,7 @@ bool on_taa_draw(ID3D11DeviceContext* ctx, const d3d11::TaaShader& taa) {
             return fail("DLSS not available (see log)");
 
         // 1. Colour/depth copies and full-screen motion vectors.
-        ID3D11ShaderResourceView* srvs[4] = {b.colour, b.depth, b.velocity, vel_depth.Get()};
+        ID3D11ShaderResourceView* srvs[5] = {b.colour, b.depth, b.velocity, vel_depth.Get(), hdr::excess(w, h)};
         ID3D11UnorderedAccessView* uavs[5] = {g_colour.uav, g_depth.uav, g_mv.uav, g_cut_uav,
                                               sky_bias > 0.0f ? g_bias.uav : nullptr};
         ID3D11Buffer* cbs[2] = {b.cb, g_params};
@@ -841,14 +848,14 @@ bool on_taa_draw(ID3D11DeviceContext* ctx, const d3d11::TaaShader& taa) {
         const D3D11_BOX prev_box = {0, 0, 0, 4, 1, 1}, fast_box = {4, 0, 0, 8, 1, 1};
         ctx->CopySubresourceRegion(g_cut_buf, 0, 8, 0, 0, g_cut_prev, 0, &prev_box);
         ctx->CSSetShader(g_prepare_cs, nullptr, 0);
-        ctx->CSSetShaderResources(0, 4, srvs);
+        ctx->CSSetShaderResources(0, 5, srvs);
         ctx->CSSetUnorderedAccessViews(0, 5, uavs, nullptr);
         ctx->CSSetConstantBuffers(0, 2, cbs);
         ctx->Dispatch((rw + 7) / 8, (rh + 7) / 8, 1);
-        ID3D11ShaderResourceView* null_srvs[4] = {};
+        ID3D11ShaderResourceView* null_srvs[5] = {};
         ID3D11UnorderedAccessView* null_uavs[5] = {};
         ID3D11Buffer* null_cbs[2] = {};
-        ctx->CSSetShaderResources(0, 4, null_srvs);
+        ctx->CSSetShaderResources(0, 5, null_srvs);
         ctx->CSSetUnorderedAccessViews(0, 5, null_uavs, nullptr);
         ctx->CSSetConstantBuffers(0, 2, null_cbs);
 
@@ -968,6 +975,10 @@ bool on_taa_draw(ID3D11DeviceContext* ctx, const d3d11::TaaShader& taa) {
 
         // Keep a full-size scene on the frame that falls back or changes to native AA.
         const bool write_dlss = ok && shown;
+        if (write_dlss)
+            hdr::on_scene_image(g_out.srv);
+        else if (subnative)
+            hdr::on_scene_unavailable();
         if (write_dlss || subnative) {
             D3D11_VIEWPORT full = {0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
             ctx->OMSetRenderTargets(1, &b.rtv, nullptr);

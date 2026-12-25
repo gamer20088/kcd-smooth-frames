@@ -15,8 +15,10 @@
 
 #include "core/log.h"
 #include "game/renderer.h"
+#include "hooks/hdr_output.h"
 #include "renderer/canary.h"
 #include "renderer/gpu_timing.h"
+#include "renderer/hdr.h"
 #include "renderer/hudless.h"
 #include "renderer/resource_slots.h"
 #include "renderer/shader_dump.h"
@@ -114,6 +116,7 @@ static ID3D11ComputeShader* g_bound_cs;             // render thread
 static const screen_size_fix::Shader* g_bound_fix_cs;
 static subrect_fixes::Shader g_bound_subrect;
 static bool g_bound_bloom_vs;
+static hdr::ToneMap g_bound_tone_map;  // render thread
 static UINT g_ps_classes, g_vs_classes, g_cs_classes;
 static uint32_t g_ps_slots = resource_slots::all, g_vs_slots = resource_slots::all, g_cs_slots = resource_slots::all;
 static uint32_t g_ps_hash, g_cs_hash;  // bound shaders' DXBC hash (canary consumer statistics)
@@ -126,9 +129,15 @@ const TaaShader* last_taa_shader() { return g_last_taa; }
 static bool contains(const void* data, SIZE_T size, const char* s) {
     const size_t n = strlen(s);
     const auto* p = static_cast<const char*>(data);
-    for (SIZE_T i = 0; i + n <= size; ++i)
-        if (p[i] == s[0] && memcmp(p + i, s, n) == 0)
+    const auto* end = p + size;
+    while (SIZE_T(end - p) >= n) {
+        p = static_cast<const char*>(memchr(p, s[0], SIZE_T(end - p) - n + 1));
+        if (!p)
+            return false;
+        if (memcmp(p, s, n) == 0)
             return true;
+        ++p;
+    }
     return false;
 }
 
@@ -190,23 +199,27 @@ static HRESULT STDMETHODCALLTYPE hk_create_pixel_shader(ID3D11Device* device, co
         tag.slots = resource_slots::reflect(code, size);
         tag.hash = shader_tag::dxbc_hash(code, size);
         shader_dump::on_create(false, tag.hash, code, size);
+        if (hdr_output::requested())
+            tag.tone_map = hdr::classify_ps(code, size);
         {
             ScopedInside inside;
             const subrect_fixes::Shader fix = subrect_fixes::classify_ps(device, code, size);
             tag.kind = fix.kind;
             tag.replacement = fix.replacement;
         }
-        shader_tag::set(*out, tag);
         screen_size_fix::Shader f;
-        if (screen_size_fix::reflect_ps(code, size, &f)) {
+        TaaShader t;
+        const bool fixed = screen_size_fix::reflect_ps(code, size, &f), taa = reflect_taa(code, size, &t);
+        tag.listed = fixed || taa;
+        shader_tag::set(*out, tag);
+        if (fixed) {
             f.shader = *out;
             std::lock_guard lock(g_mutex);
             g_fix.reserve(256);
             if (g_fix.size() < g_fix.capacity())
                 g_fix.push_back(f);
         }
-        TaaShader t;
-        if (reflect_taa(code, size, &t)) {
+        if (taa) {
             t.shader = *out;
             std::lock_guard lock(g_mutex);
             g_taa.reserve(64);  // pointers into g_taa are handed out; never reallocate below 64 shaders
@@ -227,9 +240,10 @@ static HRESULT STDMETHODCALLTYPE hk_create_vertex_shader(ID3D11Device* device, c
         tag.slots = resource_slots::reflect(code, size);
         if (subrect_fixes::is_bloom_vs(code, size))
             tag.kind = subrect_fixes::Kind::Bloom;
-        shader_tag::set(*out, tag);
         screen_size_fix::Shader f;
-        if (screen_size_fix::reflect_vs(code, size, &f)) {
+        tag.listed = screen_size_fix::reflect_vs(code, size, &f);
+        shader_tag::set(*out, tag);
+        if (tag.listed) {
             f.shader = *out;
             std::lock_guard lock(g_mutex);
             g_fix_vs.reserve(256);
@@ -257,6 +271,14 @@ static HRESULT STDMETHODCALLTYPE hk_create_texture2d(ID3D11Device* device, const
 static HRESULT STDMETHODCALLTYPE hk_create_srv(ID3D11Device* device, ID3D11Resource* res,
                                                const D3D11_SHADER_RESOURCE_VIEW_DESC* desc,
                                                ID3D11ShaderResourceView** out) {
+    if (!desc || desc->Format == DXGI_FORMAT_UNKNOWN || desc->Format == DXGI_FORMAT_R8G8B8A8_TYPELESS)
+        if (const DXGI_FORMAT f = hdr_output::stand_in_default_format(res); f != DXGI_FORMAT_UNKNOWN) {
+            D3D11_SHADER_RESOURCE_VIEW_DESC d{};
+            d.Format = f;
+            d.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            d.Texture2D.MipLevels = 1;
+            return o_create_srv(device, res, &d, out);
+        }
     if (desc && velocity_format::view_format(res, desc->Format) != desc->Format) {
         D3D11_SHADER_RESOURCE_VIEW_DESC d = *desc;
         d.Format = velocity_format::view_format(res, desc->Format);
@@ -267,6 +289,13 @@ static HRESULT STDMETHODCALLTYPE hk_create_srv(ID3D11Device* device, ID3D11Resou
 
 static HRESULT STDMETHODCALLTYPE hk_create_rtv(ID3D11Device* device, ID3D11Resource* res,
                                                const D3D11_RENDER_TARGET_VIEW_DESC* desc, ID3D11RenderTargetView** out) {
+    if (!desc || desc->Format == DXGI_FORMAT_UNKNOWN || desc->Format == DXGI_FORMAT_R8G8B8A8_TYPELESS)
+        if (const DXGI_FORMAT f = hdr_output::stand_in_default_format(res); f != DXGI_FORMAT_UNKNOWN) {
+            D3D11_RENDER_TARGET_VIEW_DESC d{};
+            d.Format = f;
+            d.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+            return o_create_rtv(device, res, &d, out);
+        }
     if (desc && velocity_format::view_format(res, desc->Format) != desc->Format) {
         D3D11_RENDER_TARGET_VIEW_DESC d = *desc;
         d.Format = velocity_format::view_format(res, desc->Format);
@@ -283,9 +312,10 @@ static HRESULT STDMETHODCALLTYPE hk_create_compute_shader(ID3D11Device* device, 
         tag.slots = resource_slots::reflect(code, size);
         tag.hash = shader_tag::dxbc_hash(code, size);
         shader_dump::on_create(true, tag.hash, code, size);
-        shader_tag::set(*out, tag);
         screen_size_fix::Shader f;
-        if (screen_size_fix::reflect_cs(code, size, &f)) {
+        tag.listed = screen_size_fix::reflect_cs(code, size, &f);
+        shader_tag::set(*out, tag);
+        if (tag.listed) {
             f.shader = *out;
             std::lock_guard lock(g_mutex);
             g_fix_cs.reserve(16);
@@ -305,7 +335,7 @@ static void STDMETHODCALLTYPE hk_cs_set_shader(ID3D11DeviceContext* ctx, ID3D11C
         g_cs_slots = cs_tag.slots;
         g_cs_hash = cs_tag.hash;
         g_bound_fix_cs = nullptr;
-        if (cs) {
+        if (cs && cs_tag.listed) {
             std::lock_guard lock(g_mutex);
             for (const screen_size_fix::Shader& f : g_fix_cs)
                 if (f.shader == cs) {
@@ -345,6 +375,8 @@ static void STDMETHODCALLTYPE hk_om_set_targets_and_uavs(ID3D11DeviceContext* ct
 // Per-frame CPU cost of the hooked calls (outermost calls only; t_inside marks our own nested passes).
 static std::atomic<LONGLONG> g_cost_ticks;  // atomic: a loading thread may draw too
 static std::atomic<uint32_t> g_cost_calls;
+static std::atomic<bool> g_cost_on;  // this frame is timed
+constexpr uint32_t kCostEvery = 16;
 static LONGLONG qpc_freq() {
     static const LONGLONG f = [] {
         LARGE_INTEGER q;
@@ -356,7 +388,7 @@ static LONGLONG qpc_freq() {
 struct CostScope {
     LARGE_INTEGER t0{};
     bool on;
-    CostScope() : on(!t_inside) {
+    CostScope() : on(g_cost_on.load(std::memory_order_relaxed) && !t_inside) {
         if (on)
             QueryPerformanceCounter(&t0);
     }
@@ -374,6 +406,9 @@ FrameCost take_frame_cost() {
     FrameCost c;
     c.hook_ms = double(g_cost_ticks.exchange(0, std::memory_order_relaxed)) * 1000.0 / double(qpc_freq());
     c.draws = g_cost_calls.exchange(0, std::memory_order_relaxed);
+    c.measured = g_cost_on.load(std::memory_order_relaxed);
+    static uint32_t frame;
+    g_cost_on.store(++frame % kCostEvery == 0, std::memory_order_relaxed);
     return c;
 }
 
@@ -505,7 +540,7 @@ static void STDMETHODCALLTYPE hk_vs_set_shader(ID3D11DeviceContext* ctx, ID3D11V
         g_vs_slots = tag.slots;
         g_bound_bloom_vs = tag.kind == subrect_fixes::Kind::Bloom;
         g_bound_fix_vs = nullptr;
-        if (vs) {
+        if (vs && tag.listed) {
             std::lock_guard lock(g_mutex);
             for (const screen_size_fix::Shader& f : g_fix_vs)
                 if (f.shader == vs) {
@@ -525,10 +560,11 @@ static void STDMETHODCALLTYPE hk_ps_set_shader(ID3D11DeviceContext* ctx, ID3D11P
         const shader_tag::Tag tag = shader_tag::get(ps, n);
         g_ps_slots = tag.slots;
         g_ps_hash = tag.hash;
+        g_bound_tone_map = tag.tone_map;
         g_bound_subrect = {tag.kind, tag.replacement};
         g_bound_taa = nullptr;
         g_bound_fix = nullptr;
-        if (ps) {
+        if (ps && tag.listed) {
             std::lock_guard lock(g_mutex);
             for (const TaaShader& t : g_taa)
                 if (t.shader == ps) {
@@ -553,9 +589,18 @@ static void STDMETHODCALLTYPE hk_ps_set_samplers(ID3D11DeviceContext* ctx, UINT 
     o_ps_set_samplers(ctx, start, n, samplers);
 }
 
+// Native HDR: the engine's tone mapping draw just ran (whatever path drew it): the highlights it cut, next to it.
+static void tone_map_extension(ID3D11DeviceContext* ctx, UINT count, UINT start) {
+    if (g_bound_tone_map == hdr::ToneMap::None || !hdr::active())
+        return;
+    ScopedInside inside;
+    hdr::after_tonemap(ctx, g_bound_tone_map, count, start, o_draw);
+}
+
 static void STDMETHODCALLTYPE draw_scene_pass(ID3D11DeviceContext* ctx, UINT count, UINT start) {
     hudless::before_draw(ctx, count == 3, count, 'D');
     o_draw(ctx, count, start);
+    tone_map_extension(ctx, count, start);
 }
 
 static void STDMETHODCALLTYPE hk_draw(ID3D11DeviceContext* ctx, UINT count, UINT start) {
@@ -627,6 +672,8 @@ static void STDMETHODCALLTYPE hk_draw(ID3D11DeviceContext* ctx, UINT count, UINT
         return;
     }
     draw_and_capture_ui(ctx, count == 3, count, 'D', [&] { o_draw(ctx, count, start); });
+    if (!t_inside)
+        tone_map_extension(ctx, count, start);
 }
 
 ScopedInside::ScopedInside() : previous_(t_inside) { t_inside = true; }

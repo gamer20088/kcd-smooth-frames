@@ -21,6 +21,7 @@
 #include "renderer/shadow_noise.h"
 #include "ui/controls.h"
 #include "ui/overlay.h"
+#include "renderer/hdr.h"
 #include "renderer/hudless.h"
 #include "renderer/taa_dlss.h"
 #include "renderer/velocity_mask.h"
@@ -46,7 +47,8 @@ static HRESULT STDMETHODCALLTYPE hk_present(IDXGISwapChain* swapchain, UINT sync
             device->Release();
             t_presented_source = true;
             shadow_noise::on_present(swapchain);
-            overlay::on_present(swapchain);
+            if (!hdr::active())
+                overlay::on_present(swapchain);
         }
     }
     HRESULT hr = o_present(swapchain, sync, flags);
@@ -131,7 +133,7 @@ struct PerfAcc {
     LONGLONG between = 0, ours = 0, wait = 0, present = 0;  // QPC ticks
     double hooks_ms = 0, clamp_mpx = 0;
     uint64_t draws = 0, fills = 0;
-    uint32_t frames = 0;
+    uint32_t frames = 0, measured = 0;  // measured: frames whose draws were timed (d3d11::FrameCost)
 };
 static PerfAcc g_perf;
 static LONGLONG g_perf_last_return;
@@ -158,16 +160,17 @@ static void perf_frame(LONGLONG t_in, LONGLONG t_wait0, LONGLONG t_wait1, LONGLO
     p.present += t_out - t_wait1;
     p.hooks_ms += c.hook_ms;
     p.draws += c.draws;
+    p.measured += c.measured;
     p.fills += cs.active ? cs.fills : 0;
     p.clamp_mpx += cs.active ? cs.clamp_mpx : 0;
     g_perf_last_return = t_out;
     if (++p.frames < 1200)
         return;
-    const double n = p.frames;
+    const double n = p.frames, m = p.measured ? p.measured : 1;
     const game::Vec2 d = game::current_downscale();
     logf("perf: scale %.3f, per frame: render thread %.2f ms between frames (inside draw/dispatch hooks %.2f ms over "
          "%.0f calls), end-of-frame work %.2f ms, limiter wait %.2f ms, present %.2f ms; edge clamp %.1f fills %.1f Mpx",
-         d.x, p.between * kMs / n, p.hooks_ms / n, p.draws / n, p.ours * kMs / n, p.wait * kMs / n,
+         d.x, p.between * kMs / n, p.hooks_ms / m, p.draws / m, p.ours * kMs / n, p.wait * kMs / n,
          p.present * kMs / n, p.fills / n, p.clamp_mpx / n);
     p = {};
 }
@@ -179,7 +182,8 @@ static uintptr_t __fastcall hk_end_frame(void* self, uintptr_t a, uintptr_t b, u
     encore::on_frame();  // backend status (time-gated)
     taa_dlss::on_end_frame();
     hudless::on_end_frame();  // the interface is drawn; Present (and Encore's present route) comes after
-    overlay::on_end_frame();  // into the image about to be presented (the Present hook is the fallback)
+    if (!hdr::active())  // HDR: drawn into the HDR image at Present (hooks/hdr_output.h)
+        overlay::on_end_frame();  // into the image about to be presented (the Present hook is the fallback)
     gpu_timing::on_end_frame();  // after our own end-of-frame work: closes this frame's GPU segments
     canary::on_present();
     taa_dlss::on_present();
@@ -214,7 +218,8 @@ static const uint8_t kPresentFastPrologue[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x5
 static uintptr_t __fastcall hk_present_fast(void* self, uintptr_t a) {
     if (!t_in_engine_present) {  // never inside RT_EndFrame, which draws the overlay itself
         overlay::begin_frame();
-        if (auto* sc = *reinterpret_cast<IDXGISwapChain**>(static_cast<char*>(self) + kSwapChainOffset))
+        if (auto* sc = *reinterpret_cast<IDXGISwapChain**>(static_cast<char*>(self) + kSwapChainOffset);
+            sc && !hdr::active())
             overlay::on_present(sc);  // into the back buffer the game is about to present
     }
     return o_present_fast(self, a);

@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.3.0
+
+**Native HDR, and a simpler choice of anti-aliasing.**
+
+- **Native HDR10** (off by default): the sun, sky, fire and reflections keep the brightness the game normally cuts off,
+  up to your display's own peak. Everything else keeps the game's look. Works with DLSS, DLAA and frame generation.
+  Switch HDR on in Windows before starting the game, then Delete > Display > HDR; the switch works live.
+- **Image brightness** and **Menu brightness** sliders for HDR: menus, inventory, map and HUD can be dimmer than the world.
+- Anti-aliasing is now one choice of three: **DLSS**, **DLAA** or **Game AA**. The game's own setting is shown greyed out
+  while DLSS or DLAA is on, and changing it no longer switches DLSS off. If you had picked a game mode in this menu
+  before, set it in the game's options now.
+- DLSS always uses **model E**, which looks best in this game. The model list is gone; other choices are replaced.
+- Fixed: garbled letters in the Delete menu while scrolling, and in the FPS counter, with frame generation on.
+- A little less CPU work per frame in busy scenes.
+- Turn off RTX HDR, Windows Auto HDR and other HDR mods for this game: two at once look wrong.
+
 ## v2.2.0
 
 **New look and a simpler menu.**

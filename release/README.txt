@@ -1,8 +1,8 @@
 KCD Smooth Frames
 =================
 
-Adds DLSS, DLAA and frame generation to Kingdom Come: Deliverance (the first game,
-DirectX 11), with an in-game menu on the Delete key.
+Adds DLSS, DLAA, frame generation and native HDR to Kingdom Come: Deliverance (the first
+game, DirectX 11), with an in-game menu on the Delete key.
 
 Unofficial. Not affiliated with Warhorse Studios, Deep Silver or NVIDIA.
 
@@ -31,6 +31,9 @@ Install (manual)
 Settings
 --------
 Everything is in the menu (Delete). It saves to Bin\Win64\kcd_clarity.ini.
+
+HDR (optional): switch HDR on in Windows before starting the game, then Delete > Display > HDR.
+Turn off RTX HDR and Windows Auto HDR for this game.
 
 Conflicts
 ---------

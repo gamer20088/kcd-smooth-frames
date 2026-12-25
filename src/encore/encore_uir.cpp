@@ -83,7 +83,7 @@ void set_options_detour(bool on) { g_options_detour = on; }
 static std::atomic<SetOptionsFn> g_real_set_options;
 static bool g_menu_detection = true;  // [encore] menu_detection
 static bool g_inputs = true;          // [encore] uir: hand HUD-less/UI to DLSS-G and enable UIR (0 = suspension only)
-static bool g_alpha_only;             // [encore] ui_input = alpha: kBufferTypeUIAlpha (R8) instead of color+alpha
+static std::atomic<bool> g_alpha_only;  // [encore] ui_input = alpha: kBufferTypeUIAlpha (R8) instead of color+alpha
 static std::atomic<bool> g_suspended;  // frame generation suspended (menus): options mode forced to eOff
 static std::atomic<bool> g_menu_paused;  // reason 1: a game menu, map or loading screen (hudless)
 static std::atomic<bool> g_user_off;     // reason 2: turned off in Clarity's interface
@@ -114,8 +114,8 @@ static int read_encore_menu_key() {
 }
 
 bool encore_menu_open() { return g_encore_menu_open.load(); }
-// Clarity's F8 overlay, drawn after the UI layer is closed: like Encore's own menu, its frames go to DLSS-G
-// without HUD-less/UI inputs (frame generation keeps running and interpolates the whole image).
+// Our menu is part of the UI inputs (hudless marks it). Only a frame where that was impossible goes to DLSS-G without
+// HUD-less/UI inputs (frame generation keeps running and interpolates the whole image).
 static std::atomic<bool> g_overlay_open;
 // DLSS-G evaluations (one per generated frame) and the frame counts DLSS-G was last asked for.
 static std::atomic<uint64_t> g_fg_evals;
@@ -139,7 +139,7 @@ FgStats fg_stats() {
 
 void set_overlay_open(bool open) {
     if (g_overlay_open.exchange(open) != open)
-        logf("encore_uir: Clarity overlay %s: HUD-less/UI inputs %s", open ? "drawn" : "closed",
+        logf("encore_uir: menu %s: HUD-less/UI inputs %s", open ? "not markable" : "closed or marked",
              open ? "paused (frame generation continues)" : "resumed");
 }
 
@@ -618,8 +618,43 @@ static bool open11(ID3D11DeviceContext* ctx) {
     return true;
 }
 
+// Render thread, g_s.m held: the slot this frame's HUD-less image goes into, or -1.
+static int acquire_slot(ID3D11DeviceContext* ctx, UINT w, UINT h, DXGI_FORMAT f) {
+    if (g_s.broken)
+        return -1;
+    g_s.want_w = w;
+    g_s.want_h = h;
+    g_s.want_fmt = f;
+    g_s.cur_slot = -1;
+    if (!g_s.hud12[0] || g_s.have_w != w || g_s.have_h != h || g_s.have_fmt != f || !open11(ctx))
+        return -1;  // the present thread (re)creates the ring
+    const int slot = g_s.next_slot;
+    if (g_s.slot_free[slot] && g_s.release11->GetCompletedValue() < g_s.slot_free[slot]) {
+        ID3D11DeviceContext4* ctx4 = nullptr;
+        if (FAILED(ctx->QueryInterface(IID_PPV_ARGS(&ctx4))))
+            return -1;
+        const HRESULT hr = ctx4->Wait(g_s.release11, g_s.slot_free[slot]);
+        ctx4->Release();
+        if (FAILED(hr))
+            return -1;
+        ++g_s.reused_wait;
+    }
+    return slot;
+}
+
+ID3D11Texture2D* begin_hudless(ID3D11DeviceContext* ctx, UINT w, UINT h, DXGI_FORMAT f) {
+    if (!g_active || !g_inputs || g_encore_menu_open.load() || !ctx)
+        return nullptr;
+    std::lock_guard lock(g_s.m);
+    const int slot = acquire_slot(ctx, w, h, f);
+    if (slot < 0)
+        return nullptr;
+    g_s.cur_slot = slot;
+    return g_s.hud11[slot];
+}
+
 ID3D11ShaderResourceView* copy_hudless(ID3D11DeviceContext* ctx, ID3D11Resource* src) {
-    if (!g_active || !g_inputs || g_encore_menu_open.load() || g_overlay_open.load() || !ctx || !src)
+    if (!g_active || !g_inputs || g_encore_menu_open.load() || !ctx || !src)
         return nullptr;
     ID3D11Texture2D* tex = nullptr;
     if (FAILED(src->QueryInterface(IID_PPV_ARGS(&tex))))
@@ -631,25 +666,9 @@ ID3D11ShaderResourceView* copy_hudless(ID3D11DeviceContext* ctx, ID3D11Resource*
     if (f == DXGI_FORMAT_UNKNOWN || d.SampleDesc.Count != 1 || d.ArraySize != 1 || d.MipLevels != 1)
         return nullptr;
     std::lock_guard lock(g_s.m);
-    if (g_s.broken)
+    const int slot = acquire_slot(ctx, d.Width, d.Height, f);
+    if (slot < 0)
         return nullptr;
-    g_s.want_w = d.Width;
-    g_s.want_h = d.Height;
-    g_s.want_fmt = f;
-    g_s.cur_slot = -1;
-    if (!g_s.hud12[0] || g_s.have_w != d.Width || g_s.have_h != d.Height || g_s.have_fmt != f || !open11(ctx))
-        return nullptr;  // the present thread (re)creates the ring
-    const int slot = g_s.next_slot;
-    if (g_s.slot_free[slot] && g_s.release11->GetCompletedValue() < g_s.slot_free[slot]) {
-        ID3D11DeviceContext4* ctx4 = nullptr;
-        if (FAILED(ctx->QueryInterface(IID_PPV_ARGS(&ctx4))))
-            return nullptr;
-        const HRESULT hr = ctx4->Wait(g_s.release11, g_s.slot_free[slot]);
-        ctx4->Release();
-        if (FAILED(hr))
-            return nullptr;
-        ++g_s.reused_wait;
-    }
     ctx->CopyResource(g_s.hud11[slot], src);
     g_s.cur_slot = slot;
     // UI closure compares raw encoded values. Keep its private UNORM copy for typed sRGB input.
@@ -1022,6 +1041,30 @@ RequestGate request_gate() {
     g.shortcuts_off = *reinterpret_cast<const volatile uint8_t*>(g_base + 0x183A0D6) != 0;
     g.requested = g.game_mode || g.shortcuts_off || g.dynamic ? 2 : std::clamp(g.multiplier, 1, 6);
     return g;
+}
+
+constexpr uintptr_t kFactoryTableRva = 0x90B5C8;  // vtable of Encore's IDXGIFactory proxy
+
+constexpr uintptr_t kDxgiReplacementRva = 0x1A5A10;  // DXGI's CreateSwapChain jumps here (seen in the running game)
+constexpr uint8_t kDxgiReplacementBytes[] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57,
+                                             0x48, 0x8D, 0x6C, 0x24, 0xF8, 0x48, 0x81, 0xEC, 0x08, 0x01, 0x00, 0x00};
+
+void* game_create_swap_chain(bool* loaded, void** replacement) {
+    *replacement = nullptr;
+    wchar_t exe[MAX_PATH];
+    std::wstring path(exe, GetModuleFileNameW(nullptr, exe, MAX_PATH));
+    HMODULE mod = GetModuleHandleW((path.substr(0, path.find_last_of(L"\\/") + 1) + L"version.dll").c_str());
+    *loaded = mod && GetProcAddress(mod, "RTXEncore_ClaimsProcess");
+    if (!*loaded)
+        return nullptr;
+    const auto base = reinterpret_cast<uintptr_t>(mod);
+    auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    if (nt->FileHeader.TimeDateStamp != kTimestamp || nt->OptionalHeader.SizeOfImage != kSizeOfImage)
+        return nullptr;
+    if (!memcmp(reinterpret_cast<const void*>(base + kDxgiReplacementRva), kDxgiReplacementBytes, sizeof(kDxgiReplacementBytes)))
+        *replacement = reinterpret_cast<void*>(base + kDxgiReplacementRva);
+    const uintptr_t f = reinterpret_cast<const uintptr_t*>(base + kFactoryTableRva)[10];
+    return f > base && f < base + kSizeOfImage ? reinterpret_cast<void*>(f) : nullptr;
 }
 
 bool install() {

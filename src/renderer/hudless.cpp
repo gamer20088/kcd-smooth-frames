@@ -3,6 +3,8 @@
 
 #include <windows.h>
 
+#include <d3d11_1.h>
+
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -14,7 +16,9 @@
 #include "core/log.h"
 #include "core/state.h"
 #include "encore/encore_uir.h"
+#include "game/aa_mode.h"
 #include "hooks/d3d11_hooks.h"
+#include "renderer/hdr.h"
 #include "renderer/taa_dlss.h"
 
 namespace kc::hudless {
@@ -46,6 +50,9 @@ static ID3D11ComputeShader* g_close_cs;
 static ID3D11ComputeShader* g_close_alpha_dense_cs;
 static ID3D11Texture2D* g_ui_alpha;                // R8_UNORM alpha of g_ui_out (UIAlpha variant)
 static ID3D11UnorderedAccessView* g_ui_alpha_uav;
+static ID3D11ShaderResourceView* g_ui_alpha_srv;   // native HDR composition
+static ID3D11Texture2D* g_marked_alpha;            // g_ui_alpha plus our menu, for DLSS-G only (made when needed)
+static ID3D11UnorderedAccessView* g_marked_alpha_uav;
 static ID3D11Buffer* g_cov;                        // closure counter: pixels with alpha >= 0.5
 static ID3D11UnorderedAccessView* g_cov_uav;
 constexpr int kCovRing = 3;
@@ -161,7 +168,10 @@ static void release_ui() {
     rel(g_fin_srv);
     rel(g_fin);
     rel(g_ui_alpha_uav);
+    rel(g_ui_alpha_srv);
     rel(g_ui_alpha);
+    rel(g_marked_alpha_uav);
+    rel(g_marked_alpha);
     rel(g_cov_uav);
     rel(g_cov);
     for (int i = 0; i < kCovRing; ++i) {
@@ -214,10 +224,14 @@ static bool ensure_ui(ID3D11DeviceContext* ctx, ID3D11Resource* final_res) {
     if (SUCCEEDED(hr))
         hr = dev->CreateUnorderedAccessView(g_ui_out, nullptr, &g_ui_out_uav);
     d.Format = DXGI_FORMAT_R8_UNORM;
+    d.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
     if (SUCCEEDED(hr))
         hr = dev->CreateTexture2D(&d, nullptr, &g_ui_alpha);
     if (SUCCEEDED(hr))
         hr = dev->CreateUnorderedAccessView(g_ui_alpha, nullptr, &g_ui_alpha_uav);
+    if (SUCCEEDED(hr))
+        hr = dev->CreateShaderResourceView(g_ui_alpha, nullptr, &g_ui_alpha_srv);
+    d.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
     d.Format = encore_uir::kUiFormat;
     {
         D3D11_BUFFER_DESC bd{16, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0,
@@ -290,7 +304,9 @@ static bool ensure_ui(ID3D11DeviceContext* ctx, ID3D11Resource* final_res) {
 
 static void begin_interface(ID3D11DeviceContext* ctx) {
     rel(g_shared_hud_srv);
-    g_shared_hud_srv = encore_uir::copy_hudless(ctx, g_final);
+    // Native HDR: frame generation gets the HDR version instead, made at the end of the frame (on_end_frame).
+    if (!hdr::active())
+        g_shared_hud_srv = encore_uir::copy_hudless(ctx, g_final);
     if (ensure_ui(ctx, g_final)) {
         if (!g_shared_hud_srv)
             ctx->CopyResource(g_hud, g_final);
@@ -641,7 +657,7 @@ static void update_menu_suspend() {
     // pausing frame generation for 5-17 s. Map and loading screens still pause through "no 3D scene".
     const bool by_draws = g_menu_draws && g_ui_draws_frame >= g_menu_draws;
     const bool by_coverage = g_coverage >= g_menu_coverage;
-    // Clarity's F8 overlay does not count: it withholds the UI inputs instead (encore_uir::set_overlay_open).
+    // Our own menu does not count: its draws are not counted, and in HDR it is not in the coverage either.
     const bool menu = g_menu_suspend && (!scene || (g_menu_draws ? (by_draws && by_coverage) : by_coverage));
     // A menu over a live 3D scene (pause menu, inventory), whatever menu_suspend says (taa_dlss's stable menus).
     const bool over = scene && (g_menu_draws ? (by_draws && by_coverage) : by_coverage);
@@ -666,6 +682,56 @@ static void update_menu_suspend() {
     }
 }
 
+// ---- Our own menu, counter and hint in DLSS-G's inputs (ui/overlay.h, Marks) ----------------------------------------
+static bool clear_rects(ID3D11DeviceContext* ctx, ID3D11View* view, const float (&value)[4], const overlay::Marks& m) {
+    ID3D11DeviceContext1* c1 = nullptr;
+    if (!m.n)
+        return true;
+    if (FAILED(ctx->QueryInterface(IID_PPV_ARGS(&c1))))
+        return false;
+    c1->ClearView(view, value, m.rect, UINT(m.n));
+    c1->Release();
+    return true;
+}
+
+// SDR, before the closure: the menu goes into the final image and its shade onto the HUD-less image. The marked areas
+// count as covered by black, which the closure corrects to the final image's own pixels with opacity 1.
+static bool mark_before_close(ID3D11DeviceContext* ctx, const overlay::Marks& m) {
+    if (!g_shared_hud_srv || !g_ui_rtv || g_last_draw_res != g_final)
+        return false;
+    const float covered[4] = {0, 0, 0, 1};
+    if (!clear_rects(ctx, g_ui_rtv, covered, m))
+        return false;
+    overlay::on_end_frame();
+    if (m.shade) {
+        ID3D11Resource* hud = nullptr;
+        g_shared_hud_srv->GetResource(&hud);
+        overlay::draw_shade(ctx, hud);
+        hud->Release();
+    }
+    return true;
+}
+
+// HDR, after the closure: the menu is drawn at Present, over the finished image, so the opacity used for composing the
+// highlights must not know about it. DLSS-G gets a marked copy.
+static ID3D11Texture2D* marked_alpha(ID3D11DeviceContext* ctx, const overlay::Marks& m) {
+    if (!g_marked_alpha) {
+        D3D11_TEXTURE2D_DESC d;
+        g_ui_alpha->GetDesc(&d);
+        ID3D11Device* dev = nullptr;
+        ctx->GetDevice(&dev);
+        if (SUCCEEDED(dev->CreateTexture2D(&d, nullptr, &g_marked_alpha)) &&
+            FAILED(dev->CreateUnorderedAccessView(g_marked_alpha, nullptr, &g_marked_alpha_uav)))
+            rel(g_marked_alpha);
+        dev->Release();
+    }
+    if (!g_marked_alpha)
+        return nullptr;
+    ctx->CopyResource(g_marked_alpha, g_ui_alpha);
+    const float opaque[4] = {1, 1, 1, 1};
+    return clear_rects(ctx, g_marked_alpha_uav, opaque, m) ? g_marked_alpha : nullptr;
+}
+
 ID3D11Resource* final_target(ID3D11DeviceContext** ctx) {
     if (!g_enabled || !g_ctx || !g_final || g_render_thread != GetCurrentThreadId())
         return nullptr;
@@ -688,12 +754,27 @@ void on_end_frame() {
     }
     if (g_snapped && g_ctx) {
         d3d11::ScopedInside inside;
+        const overlay::Marks* marks = g_ui ? overlay::prepare(g_ctx, g_ui_w, g_ui_h) : nullptr;
+        bool unmarked = marks && !hdr::active() && !mark_before_close(g_ctx, *marks);
         if (ID3D11Texture2D* layer = close_ui_layer(g_ctx, g_dump_pending)) {
             if (g_dump_pending) {
                 g_dump_pending = false;
                 dump_layers(g_ctx, L"f10");
             }
-            encore_uir::finish_frame(g_ctx, layer);
+            if (hdr::active()) {
+                // Only a temporal resolve tells whether there was a 3D scene (map: none).
+                hdr::set_scene(taa_dlss::scene_last_frame() || !aa::temporal(aa::active()));
+                hdr::set_layers(g_hud_srv, g_ui_alpha_srv);
+                if (ID3D11Texture2D* slot = encore_uir::begin_hudless(g_ctx, g_ui_w, g_ui_h, DXGI_FORMAT_R10G10B10A2_UNORM))
+                    hdr::write_hudless(g_ctx, slot, marks && marks->shade ? &overlay::draw_shade : nullptr);
+                if (marks) {
+                    layer = marked_alpha(g_ctx, *marks);
+                    unmarked = !layer;
+                }
+            }
+            encore_uir::set_overlay_open(unmarked);
+            if (!unmarked)
+                encore_uir::finish_frame(g_ctx, layer);
         }
     }
     rel(g_shared_hud_srv);

@@ -43,8 +43,9 @@ const TaaShader* last_taa_shader();
 // itself plus everything this DLL does around it), summed per frame. Render thread: take_frame_cost() at the end of
 // each frame returns that frame's totals and starts the next.
 struct FrameCost {
-    double hook_ms = 0;   // inside hooked Draw*/Dispatch, including the original calls
-    uint32_t draws = 0;   // hooked draw / dispatch calls
+    double hook_ms = 0;   // inside hooked Draw*/Dispatch, including the original calls (0 unless measured)
+    uint32_t draws = 0;     // hooked draw / dispatch calls
+    bool measured = false;  // one frame in 16 is timed: two clock reads per draw add up on the render thread
 };
 FrameCost take_frame_cost();
 

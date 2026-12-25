@@ -3,6 +3,7 @@
 
 #include <cstdint>
 
+#include "renderer/hdr.h"
 #include "renderer/resource_slots.h"
 #include "renderer/subrect_fixes.h"
 
@@ -13,6 +14,8 @@ struct Tag {
     uint32_t slots = resource_slots::all;              // SRV slots the bytecode declares
     subrect_fixes::Kind kind = subrect_fixes::Kind::None;  // VS: Bloom marks the Gaussian bloom VS
     ID3D11PixelShader* replacement = nullptr;          // owned by subrect_fixes for the process lifetime
+    hdr::ToneMap tone_map = hdr::ToneMap::None;        // PS: the engine's final tone mapping (renderer/hdr.h)
+    bool listed = true;  // in one of d3d11_hooks' fix lists (they need a lock and a search); unknown shaders: look
     uint32_t hash = 0;  // first 4 bytes of the DXBC checksum: names the shader in logs, stable across runs
 };
 // The DXBC container's checksum (bytes 4-19, MD5-based) is computed by the compiler: free to read.

@@ -27,7 +27,7 @@ struct Config {
     std::wstring dump_shaders;  // [dlss] dump_shaders: DXBC hashes to write out (diagnostic, read only, empty = off)
     bool gpu_timing = true;  // [diagnostics] gpu_timing: per-segment GPU timestamps for the F8 statistics
     bool ui_depth_alignment = true;
-    int dlss_preset = 0;       // [dlss] preset: NGX render preset, 0 = DLSS default, 10-13 = J-M
+    int dlss_preset = 5;       // NGX render preset: always E (CNN), the best one for this game; not a setting
     bool velocity16 = true;    // [dlss] velocity16: object motion vectors at 16 bits (restart to change)
     bool velocity_cleanup = true;  // [dlss] velocity_cleanup: camera motion on occluders (velocity_mask)
     bool force_halton = true;  // [dlss] force_halton: r_AntialiasingTAAPattern 8, only while output = 1
@@ -43,8 +43,6 @@ struct Config {
     bool encore_options_detour = true;  // [encore] options_detour: 1 = detour slDLSSGSetOptions inside sl.dlss_g so
                                         //   Encore keeps sl.dlss_g as its wrapper (6x ceiling); 0 = old pointer swap
     int encore_menu_draws = 0;        // [encore] menu_draws: interface draws per frame that count as a menu (0 = off)
-    // KCD NativeFG interface. -1 below = leave the game's / RTX Encore's own setting untouched.
-    int native_aa = -1;               // [general] native_aa: 0 Off, 1 SMAA 1X, 2 SMAA 1TX, 3 SMAA 2TX, 4 FXAA (output 0)
     bool skip_hidden_dlaa = true;     // [performance] skip_hidden_dlaa: no DLSS inference while its image is not shown
     bool stable_menus = true;         // [dlss] stable_menus: pause-menu backgrounds without DLSS shimmer
     bool dlaa_motion_blur = true;     // [dlss] dlaa_motion_blur: keep the game's motion blur under DLAA
@@ -54,6 +52,11 @@ struct Config {
     UINT fg_toggle_key = 0;           // [ui] fg_toggle_key: frame generation on/off (0 = none)
     int fps_corner = 0;               // [ui] fps_corner: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right
     int limiter_fps = 0;              // [limiter] fps: frames on screen per second (presented with FG), 0 = off
+    bool hdr_enabled = false;         // [hdr] enabled: native HDR highlights, live (hooks/hdr_output.h)
+    bool hdr_output = true;           // [hdr] output: HDR10 output whenever Windows HDR is on; 0 = never (recovery)
+    int hdr_paper_white = 200;        // [hdr] paper_white: nits of SDR white (interface, sunlit paper)
+    int hdr_menu_white = 200;         // [hdr] menu_white: nits of white in the interface (menus, inventory, map, HUD)
+    int hdr_peak = 0;                 // [hdr] peak: brightest highlight in nits, 0 = what the display reports
     bool vsync_to_game = false;       // not saved: config_rev < 4 at load, clear the old V-Sync override once
 };
 

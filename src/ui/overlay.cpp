@@ -41,6 +41,8 @@
 #include "hooks/d3d11_hooks.h"
 #include "encore/backend.h"
 #include "encore/encore_uir.h"
+#include "hooks/hdr_output.h"
+#include "renderer/hdr.h"
 #include "renderer/hudless.h"
 #include "renderer/ui_depth.h"
 #include "ui/fonts.h"
@@ -1008,17 +1010,14 @@ static void page_graphics() {
 
     section("Anti-aliasing");
     if (rows_begin("##aa")) {
-        row("Method", "The game's own modes, or NVIDIA DLAA / DLSS in place of its temporal resolve.");
+        row("Method", "DLSS: more FPS. DLAA: best image, at full resolution. Game AA: whatever the game's own graphics "
+                      "options say.");
         if (ImGui::BeginCombo("##aa_method", controls::aa_name(cur))) {
+            static const char* const kLabels[] = {"DLSS   (more FPS)", "DLAA   (best image)", "Game AA"};
             for (int i = 0; i < static_cast<int>(Aa::Count); ++i) {
                 const Aa a = static_cast<Aa>(i);
-                if (a == Aa::Dlaa)
-                    ImGui::Separator();
                 ImGui::BeginDisabled(controls::aa_is_dlss(a) && !dlss_ok);
-                char label[48];
-                snprintf(label, sizeof(label), "%s%s", controls::aa_name(a),
-                         controls::aa_game_vectors(a) ? "" : "   (no game vectors)");
-                if (ImGui::Selectable(label, a == cur))
+                if (ImGui::Selectable(kLabels[i], a == cur))
                     controls::set_aa(a);
                 ImGui::EndDisabled();
             }
@@ -1031,32 +1030,20 @@ static void page_graphics() {
             if (combo("##dlss_q", &q, kQ, 4))
                 controls::set_dlss_quality(q + 1);
         }
+        {
+            const bool unused = controls::aa_is_dlss(cur);
+            ImGui::BeginDisabled(unused);
+            value_row("Game's own setting", "Anti-aliasing in the game's graphics options. While DLSS or DLAA is on it "
+                                            "has no effect; it applies again with Game AA.",
+                      unused ? col::kMuted : col::kText, "%s%s", aa::name(controls::game_aa()),
+                      unused ? "   (not used)" : "   (change it in the game's options)");
+            ImGui::EndDisabled();
+        }
         if (controls::aa_is_dlss(cur)) {
-            row("DLSS model", "K: transformer. L / M: newer, better at screen edges while turning; slower on RTX 20/30.\n"
-                              "E (CNN): the older, cheaper model; listed only when the DLSS runtime confirmed it runs E.");
-            // E once the startup probe saw the runtime run it (dlss::Status::cnn_e_supported). Before DLSS starts (title
-            // screen, intro: no 3D scene yet) the probe has not run: keep E listed if it is the saved choice, so the
-            // menu shows it instead of "Default" and picking another entry is never forced.
-            const bool has_e = d.cnn_e_supported == 1 || (!d.init_tried && config().dlss_preset == 5);
-            static const int kPresetsE[] = {0, 5, 10, 11, 12, 13}, kPresets[] = {0, 10, 11, 12, 13};
-            static const char* const kNamesE[] = {"Default", "E (CNN)", "J", "K", "L", "M"};
-            static const char* const kNames[] = {"Default", "J", "K", "L", "M"};
-            const int* presets = has_e ? kPresetsE : kPresets;
-            const int count = has_e ? 6 : 5;
-            int preset = 0;
-            for (int i = 0; i < count; ++i)
-                if (presets[i] == config().dlss_preset)
-                    preset = i;
-            if (combo("##dlss_preset", &preset, has_e ? kNamesE : kNames, count)) {
-                config().dlss_preset = presets[preset];
-                config_save();
-                dlss::request_recreate();
-            }
-            if (d.feature_created && d.running_preset[0])
-                value_row("Running model", "The model the DLSS runtime reports for the current feature.",
-                          d.preset_rejected ? col::kWarn : col::kMuted, "%s%s", d.running_preset,
-                          d.preset_rejected ? "  (chosen model refused by this DLSS version)"
-                          : d.preset_overridden ? "  (NVIDIA driver override)" : "");
+            if (d.feature_created && d.running_preset[0] && strcmp(d.running_preset, "E") != 0)
+                value_row("DLSS model", "This mod uses model E, the best one for this game. Something else is running.",
+                          col::kWarn, "%s%s", d.running_preset,
+                          d.preset_overridden ? "  (NVIDIA driver override)" : "  (E not available here)");
             if (d.init_tried && !d.available)
                 value_row("Status", nullptr, col::kBad, "DLSS is not available on this system");
             else if (st.menu_stabilized)
@@ -1070,7 +1057,7 @@ static void page_graphics() {
         rows_end();
     }
     if (!controls::aa_game_vectors(cur))
-        note(col::kWarn, "This mode has no temporal pass: frame generation estimates motion itself.");
+        note(col::kWarn, "The game's current mode gives no motion data: frame generation estimates it. SMAA 2TX is better.");
 
     section("Image");
     if (rows_begin("##iq")) {
@@ -1230,9 +1217,76 @@ static void driver_panel(int hz) {
     ImGui::PopStyleColor(2);
 }
 
+// The brightness range in use: the 8-bit image up to paper white, then the highlights up to the peak (log scale).
+static void hdr_range_bar(float paper, float peak) {
+    const float s = g_ui_scale, w = ImGui::GetContentRegionAvail().x, h = 10 * s, line = ImGui::GetTextLineHeight();
+    if (w < 40 * s)
+        return;
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const ImVec2 a(p0.x, p0.y + 7 * s), b(p0.x + w, a.y + h);
+    constexpr float kLow = 20.0f;  // nits at the left end
+    const float top = std::max(peak, paper);
+    const float x = std::clamp(a.x + w * std::log(paper / kLow) / std::log(top / kLow), a.x, b.x);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImU32 dark = u32(col::kFrame), paper_c = u32(col::kText, 0.75f), gold = u32(col::kAccent);
+    dl->AddRectFilledMultiColor(a, ImVec2(x, b.y), dark, paper_c, paper_c, dark);
+    dl->AddRectFilledMultiColor(ImVec2(x, a.y), b, paper_c, gold, gold, paper_c);
+    dl->AddRect(a, b, u32(col::kAccentDim, 0.8f));
+    dl->AddRectFilled(ImVec2(x - s, a.y - 3 * s), ImVec2(x + s, b.y + 3 * s), u32(col::kText));
+    const float ty = b.y + 5 * s;
+    const char* left = "Image";
+    const char* right = "Sun, sky, fire";
+    const float rw = ImGui::CalcTextSize(right).x;
+    dl->AddText(ImVec2(a.x, ty), u32(col::kMuted), left);
+    if (ImGui::CalcTextSize(left).x + rw + 12 * s < w)
+        dl->AddText(ImVec2(b.x - rw, ty), u32(col::kAccent), right);
+    ImGui::Dummy(ImVec2(w, ty - p0.y + line + 3 * s));
+}
+
 static void page_display() {
     const int hz = refresh_hz();
     Config& c = config();
+
+    section("HDR");
+    if (rows_begin("##hdr")) {
+        row("HDR", "Real HDR10 output: the sun, sky, fire and reflections keep the brightness the game's own image cuts "
+                   "off. Applies at once. Needs an HDR display with HDR switched on in Windows before the game starts.");
+        if (toggle_setting("##hdr_on", &c.hdr_enabled))
+            hdr_output::set_on(c.hdr_enabled);
+        if (hdr::active()) {
+            const float peak = hdr::settings().peak;
+            row("Image brightness", "Brightness of the game world's normally lit surfaces (paper white). 200 suits "
+                                    "most rooms; lower it in the dark, raise it in daylight. Applies at once.");
+            if (ImGui::SliderInt("##hdr_paper", &c.hdr_paper_white, 80, 500, "%d nits", ImGuiSliderFlags_AlwaysClamp))
+                hdr_output::set_levels(c.hdr_paper_white, c.hdr_menu_white, c.hdr_peak);
+            if (ImGui::IsItemDeactivatedAfterEdit())
+                config_save();
+            row("Menu brightness", "Brightness of the interface alone: inventory, map, menus, HUD and this window. "
+                                   "Lower it if menus glare. Loading and title screens follow it too.");
+            if (ImGui::SliderInt("##hdr_menu", &c.hdr_menu_white, 80, 500, "%d nits", ImGuiSliderFlags_AlwaysClamp))
+                hdr_output::set_levels(c.hdr_paper_white, c.hdr_menu_white, c.hdr_peak);
+            if (ImGui::IsItemDeactivatedAfterEdit())
+                config_save();
+            if (c.hdr_enabled) {
+                value_row("Highlights", "The brightest the sun, fire and reflections get. Read from the display when it "
+                                        "reports it.", col::kMuted, "Up to %.0f nits (%s)", peak,
+                          c.hdr_peak > 0 ? "set in kcd_clarity.ini"
+                          : hdr_output::display_peak() > 0 ? "your display's peak"
+                                                           : "typical; your display reports none");
+                row("Range", "How the display's brightness is shared: left of the mark the normal image, right of it "
+                             "the highlights.");
+                hdr_range_bar(hdr::settings().paper_white, peak);
+                if (peak < 2 * hdr::settings().paper_white)
+                    value_row("", nullptr, col::kWarn, "Little room left for highlights: lower the image brightness.");
+            } else {
+                value_row("Highlights", nullptr, col::kMuted, "Off: the game's normal image");
+            }
+        } else if (c.hdr_enabled) {
+            value_row("Status", "HDR in Windows: Win+Alt+B, or Settings > System > Display. Then restart the game.",
+                      col::kWarn, "%s", hdr_output::state_text());
+        }
+        rows_end();
+    }
 
     section("Frame rate limit");
     if (rows_begin("##pacing")) {
@@ -1443,7 +1497,7 @@ static void status_cards() {
         static const char* const kQ[] = {"", "Quality", "Balanced", "Performance", "Ultra Perf."};
         snprintf(aa_text, sizeof(aa_text), "DLSS %s", kQ[std::clamp(controls::dlss_quality(), 1, 4)]);
     } else {
-        snprintf(aa_text, sizeof(aa_text), "%s", controls::aa_name(a));
+        snprintf(aa_text, sizeof(aa_text), "%s", a == controls::Aa::Game ? aa::name(controls::game_aa()) : controls::aa_name(a));
     }
 
     const float gap = ImGui::GetStyle().ItemSpacing.x;
@@ -1659,9 +1713,6 @@ void begin_frame() {
     if (down && !fg_down)
         controls::toggle_fg();
     fg_down = down;
-    // Only a menu that is actually drawn holds back the UI inputs; an uninitialized or failed one never does,
-    // and frame generation is never suspended for it.
-    encore_uir::set_overlay_open(g_menu_visible && g_drawn);
 }
 
 static DXGI_FORMAT typed_rtv_format(DXGI_FORMAT f) {
@@ -1702,8 +1753,101 @@ static void map_cursor_to_image(int first) {
     }
 }
 
-// Renders into `target` (render thread). Returns true if the menu was drawn.
-static bool render(ID3D11Resource* target) {
+static ID3D11RenderTargetView* make_rtv(ID3D11Resource* target, HRESULT* result) {
+    ID3D11RenderTargetView* rtv = nullptr;
+    HRESULT hr = g_device->CreateRenderTargetView(target, nullptr, &rtv);
+    ID3D11Texture2D* tex = nullptr;
+    if (FAILED(hr) && SUCCEEDED(target->QueryInterface(IID_PPV_ARGS(&tex)))) {
+        D3D11_TEXTURE2D_DESC td;  // typeless image: view it with the matching typed format
+        tex->GetDesc(&td);
+        tex->Release();
+        D3D11_RENDER_TARGET_VIEW_DESC rd{};
+        rd.Format = typed_rtv_format(td.Format);
+        rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        if (rd.Format != DXGI_FORMAT_UNKNOWN)
+            hr = g_device->CreateRenderTargetView(target, &rd, &rtv);
+    }
+    *result = hr;
+    return rtv;
+}
+
+// Our own draws: no UI replay, no interface draw counting. The DX11 backend restores pipeline state itself, except the
+// render targets we bind.
+static void paint(ID3D11RenderTargetView* rtv, ImDrawData* data) {
+    d3d11::ScopedInside inside;
+    ID3D11RenderTargetView* saved_rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
+    ID3D11DepthStencilView* saved_dsv = nullptr;
+    g_context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, saved_rtvs, &saved_dsv);
+    g_context->OMSetRenderTargets(1, &rtv, nullptr);
+    ImGui_ImplDX11_RenderDrawData(data);
+    g_context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, saved_rtvs, saved_dsv);
+    for (auto* r : saved_rtvs)
+        if (r)
+            r->Release();
+    if (saved_dsv)
+        saved_dsv->Release();
+}
+
+static uint64_t g_built_serial = ~0ull;  // frame the draw data below belongs to
+static bool g_built;                     // it holds something to draw
+static ImDrawList* g_shade;              // the shade behind the menu (ImGui's background list), null = none
+static Marks g_marks;
+
+// Where this frame's draw lists put pixels (the shade apart).
+static void collect_marks(ImDrawData* data) {
+    g_marks.n = 0;
+    g_marks.shade = g_shade != nullptr;
+    const float W = data->DisplaySize.x, H = data->DisplaySize.y;
+    for (const ImDrawList* dl : data->CmdLists) {
+        if (dl == g_shade || dl->VtxBuffer.empty())
+            continue;
+        ImVec2 a(FLT_MAX, FLT_MAX), b(-FLT_MAX, -FLT_MAX), ca = a, cb = b;
+        for (const ImDrawVert& v : dl->VtxBuffer) {
+            a = ImVec2(std::min(a.x, v.pos.x), std::min(a.y, v.pos.y));
+            b = ImVec2(std::max(b.x, v.pos.x), std::max(b.y, v.pos.y));
+        }
+        for (const ImDrawCmd& c : dl->CmdBuffer) {
+            if (!c.ElemCount)
+                continue;
+            ca = ImVec2(std::min(ca.x, c.ClipRect.x), std::min(ca.y, c.ClipRect.y));
+            cb = ImVec2(std::max(cb.x, c.ClipRect.z), std::max(cb.y, c.ClipRect.w));
+        }
+        const D3D11_RECT r{LONG(std::floor(std::clamp(std::max(a.x, ca.x), 0.0f, W))),
+                           LONG(std::floor(std::clamp(std::max(a.y, ca.y), 0.0f, H))),
+                           LONG(std::ceil(std::clamp(std::min(b.x, cb.x), 0.0f, W))),
+                           LONG(std::ceil(std::clamp(std::min(b.y, cb.y), 0.0f, H)))};
+        if (r.left >= r.right || r.top >= r.bottom)
+            continue;
+        if (g_marks.n < Marks::kMax) {
+            g_marks.rect[g_marks.n++] = r;
+        } else {  // more lists than ever seen: grow the last one
+            D3D11_RECT& l = g_marks.rect[Marks::kMax - 1];
+            l = {std::min(l.left, r.left), std::min(l.top, r.top), std::max(l.right, r.right),
+                 std::max(l.bottom, r.bottom)};
+        }
+    }
+}
+
+// HDR: our own menu follows the menu brightness too. Drawn into the scene's range, so only downwards.
+static void dim(ImDrawData* data) {
+    const float k = hdr::active() ? std::min(hdr::ui_gain(), 1.0f) : 1.0f;
+    if (k == 1.0f)
+        return;
+    const auto scale = [k](ImU32 c, int shift) { return ImU32(float(c >> shift & 0xFF) * k + 0.5f) << shift; };
+    for (ImDrawList* dl : data->CmdLists)
+        if (dl != g_shade)
+            for (ImDrawVert& v : dl->VtxBuffer)
+                v.col = (v.col & IM_COL32_A_MASK) | scale(v.col, IM_COL32_R_SHIFT) | scale(v.col, IM_COL32_G_SHIFT) |
+                        scale(v.col, IM_COL32_B_SHIFT);
+}
+
+// Lays out this engine frame's menu / counter / hint, once. False: nothing to draw.
+static bool build() {
+    if (g_built_serial == g_frame_serial)
+        return g_built;
+    g_built_serial = g_frame_serial;
+    g_built = false;
+    g_shade = nullptr;
     update_timing();
     const bool visible = g_menu_visible;
     if (visible && !input::status().captured) {  // just opened
@@ -1723,44 +1867,6 @@ static bool render(ID3D11Resource* target) {
 
     const int first_event = ImGui::GetCurrentContext()->InputEventsQueue.Size;  // older ones are already scaled
     POINT motion = drain_messages();
-    std::lock_guard lock(g_render_mutex);
-    if (g_rtv && g_rtv_target != target) {
-        g_rtv->Release();
-        g_rtv = nullptr;
-    }
-    if (!g_rtv) {
-        HRESULT hr = g_device->CreateRenderTargetView(target, nullptr, &g_rtv);
-        if (FAILED(hr)) {  // typeless image: view it with the matching typed format
-            ID3D11Texture2D* tex = nullptr;
-            if (SUCCEEDED(target->QueryInterface(IID_PPV_ARGS(&tex)))) {
-                D3D11_TEXTURE2D_DESC td;
-                tex->GetDesc(&td);
-                tex->Release();
-                D3D11_RENDER_TARGET_VIEW_DESC rd{};
-                rd.Format = typed_rtv_format(td.Format);
-                rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
-                if (rd.Format != DXGI_FORMAT_UNKNOWN)
-                    hr = g_device->CreateRenderTargetView(target, &rd, &g_rtv);
-            }
-        }
-        if (FAILED(hr)) {
-            static int fails;
-            if (++fails <= 4)
-                logf("overlay: CreateRenderTargetView on %p failed 0x%08lx", target, hr);
-            return false;
-        }
-        g_rtv_target = target;
-        g_target_w = g_target_h = 0;
-        if (ID3D11Texture2D* tex = nullptr; SUCCEEDED(target->QueryInterface(IID_PPV_ARGS(&tex)))) {
-            D3D11_TEXTURE2D_DESC td;
-            tex->GetDesc(&td);
-            tex->Release();
-            g_target_w = td.Width;
-            g_target_h = td.Height;
-        }
-        logf("overlay: drawing into %p", target);
-    }
-
     ImGui::GetIO().MouseDrawCursor = visible;
     ImGui_ImplDX11_NewFrame();
     {
@@ -1779,30 +1885,93 @@ static bool render(ID3D11Resource* target) {
         g_hint_done = true;  // the menu was found: no hint any more
     else if (const float ha = hint_alpha(); ha > 0.0f)
         draw_start_hint(ha);
+    if (visible)
+        g_shade = ImGui::GetBackgroundDrawList();
     ImGui::Render();
-
-    d3d11::ScopedInside inside;  // our own draws: no UI replay, no interface draw counting
-    // The DX11 backend restores pipeline state itself, except the render targets we bind.
-    ID3D11RenderTargetView* saved_rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
-    ID3D11DepthStencilView* saved_dsv = nullptr;
-    g_context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, saved_rtvs, &saved_dsv);
-    g_context->OMSetRenderTargets(1, &g_rtv, nullptr);
-    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-    g_context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, saved_rtvs, saved_dsv);
-    for (auto* rtv : saved_rtvs)
-        if (rtv)
-            rtv->Release();
-    if (saved_dsv)
-        saved_dsv->Release();
-    return visible;
+    collect_marks(ImGui::GetDrawData());
+    dim(ImGui::GetDrawData());
+    g_built = true;
+    return true;
 }
 
-// RT_EndFrame, after the interface and the UI layer: draws into the image the game is about to present. Under RTX
-// Encore's present route the game's Present never reaches a D3D11 swap chain through the DXGI hook, so the old
-// Present-only path never initialized the overlay (F8 only toggled the frame generation pause).
-void on_end_frame() {
-    // The window procedure is hooked early (not only once the menu opens) so engine console changes reach the game's
-    // main thread from the start. Only a real game-sized window of this process qualifies (not a splash screen).
+// Renders into `target` (render thread). Returns true if the menu was drawn.
+static bool render(ID3D11Resource* target) {
+    std::lock_guard lock(g_render_mutex);
+    if (!build())
+        return false;
+    if (g_rtv && g_rtv_target != target) {
+        g_rtv->Release();
+        g_rtv = nullptr;
+    }
+    if (!g_rtv) {
+        HRESULT hr;
+        g_rtv = make_rtv(target, &hr);
+        if (!g_rtv) {
+            static int fails;
+            if (++fails <= 4)
+                logf("overlay: CreateRenderTargetView on %p failed 0x%08lx", target, hr);
+            return false;
+        }
+        g_rtv_target = target;
+        g_target_w = g_target_h = 0;
+        if (ID3D11Texture2D* tex = nullptr; SUCCEEDED(target->QueryInterface(IID_PPV_ARGS(&tex)))) {
+            D3D11_TEXTURE2D_DESC td;
+            tex->GetDesc(&td);
+            tex->Release();
+            g_target_w = td.Width;
+            g_target_h = td.Height;
+        }
+        logf("overlay: drawing into %p", target);
+    }
+    paint(g_rtv, ImGui::GetDrawData());
+    return g_shade != nullptr;
+}
+
+const Marks* prepare(ID3D11DeviceContext* ctx, UINT width, UINT height) {
+    if (!g_menu_visible && !config().show_fps && !hint_pending())
+        return nullptr;
+    if (!g_initialized) {
+        ID3D11Device* dev = nullptr;
+        ctx->GetDevice(&dev);
+        ensure_init(dev, find_game_window());
+        dev->Release();
+        if (!g_initialized)
+            return nullptr;  // nothing is drawn either
+    }
+    std::lock_guard lock(g_render_mutex);
+    if (!g_target_w) {
+        g_target_w = width;
+        g_target_h = height;
+    }
+    return build() ? &g_marks : nullptr;
+}
+
+void draw_shade(ID3D11DeviceContext*, ID3D11Resource* target) {
+    std::lock_guard lock(g_render_mutex);
+    if (g_built_serial != g_frame_serial || !g_shade)
+        return;
+    HRESULT hr;
+    ID3D11RenderTargetView* rtv = make_rtv(target, &hr);
+    if (!rtv)
+        return;
+    const ImDrawData* all = ImGui::GetDrawData();
+    ImDrawData d;
+    d.Valid = true;
+    d.DisplayPos = all->DisplayPos;
+    d.DisplaySize = all->DisplaySize;
+    d.FramebufferScale = all->FramebufferScale;
+    d.OwnerViewport = all->OwnerViewport;
+    d.CmdLists.push_back(g_shade);
+    d.CmdListsCount = 1;
+    d.TotalVtxCount = g_shade->VtxBuffer.Size;
+    d.TotalIdxCount = g_shade->IdxBuffer.Size;
+    paint(rtv, &d);
+    rtv->Release();
+}
+
+// The window procedure is hooked early (not only once the menu opens) so engine console changes reach the game's
+// main thread from the start. Only a real game-sized window of this process qualifies (not a splash screen).
+static void ensure_wndproc() {
     static ULONGLONG next_try;
     if (!g_game_wndproc && GetTickCount64() >= next_try) {
         next_try = GetTickCount64() + 1000;
@@ -1811,6 +1980,13 @@ void on_end_frame() {
         if (w && GetClientRect(w, &rc) && rc.right >= 800 && rc.bottom >= 600)
             install_wndproc(w);
     }
+}
+
+// RT_EndFrame, after the interface and the UI layer: draws into the image the game is about to present. Under RTX
+// Encore's present route the game's Present never reaches a D3D11 swap chain through the DXGI hook, so the old
+// Present-only path never initialized the overlay (F8 only toggled the frame generation pause).
+void on_end_frame() {
+    ensure_wndproc();
     if (!g_menu_visible && !config().show_fps && !hint_pending()) {
         if (g_initialized && input::status().captured)
             input::set_captured(false);
@@ -1823,6 +1999,29 @@ void on_end_frame() {
     ID3D11Resource* target = hudless::final_target(&ctx);
     if (!target)
         return;  // final image not tracked (no Encore integration): the Present hook draws instead
+    if (!g_initialized) {
+        ID3D11Device* dev = nullptr;
+        ctx->GetDevice(&dev);
+        ensure_init(dev, find_game_window());
+        dev->Release();
+        if (!g_initialized)
+            return;
+    }
+    g_drawn_serial = g_frame_serial;
+    g_drawn = render(target);
+}
+
+bool wants_hdr_image() {
+    ensure_wndproc();
+    if (g_menu_visible || config().show_fps || hint_pending())
+        return true;
+    if (g_initialized && input::status().captured)
+        input::set_captured(false);
+    g_drawn = false;
+    return false;
+}
+
+void draw_hdr_image(ID3D11DeviceContext* ctx, ID3D11Resource* target) {
     if (!g_initialized) {
         ID3D11Device* dev = nullptr;
         ctx->GetDevice(&dev);

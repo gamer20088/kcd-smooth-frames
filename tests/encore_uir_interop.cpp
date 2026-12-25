@@ -317,6 +317,95 @@ int main() {
     ID3D12Resource* h2 = consume(guides, &slot);
     CHECK(h2 && h2->GetDesc().Width == W * 2 && g_s.gen == gen_before + 1, "after resize: %p gen %u", h2, g_s.gen);
 
+    // Native HDR: the HUD-less image is drawn straight into the shared slot, in the HDR10 format.
+    {
+        constexpr DXGI_FORMAT kHdr = DXGI_FORMAT_R10G10B10A2_UNORM;
+        CHECK(!begin_hudless(ctx, W, H, kHdr), "HDR: slot handed out before the ring exists");
+        finish_frame(ctx, ui);
+        consume(guides, &slot);  // creates the ring
+        rb_hud.fp.Footprint.Format = kHdr;
+        for (uint32_t frame = 1; frame <= 4; ++frame) {
+            ID3D11Texture2D* dst = begin_hudless(ctx, W, H, kHdr);
+            CHECK(dst, "HDR frame %u: no slot", frame);
+            if (!dst)
+                break;
+            ID3D11RenderTargetView* rtv = nullptr;
+            CHECK(SUCCEEDED(dev11->CreateRenderTargetView(dst, nullptr, &rtv)), "HDR: slot cannot be drawn into");
+            const float c[4] = {frame * 100 / 1023.0f, 512 / 1023.0f, 1.0f, 1.0f};
+            if (rtv)
+                ctx->ClearRenderTargetView(rtv, c);
+            release(rtv);
+            finish_frame(ctx, ui);
+            ID3D12Resource* got = consume(guides, &slot);
+            CHECK(got && got->GetDesc().Format == kHdr, "HDR frame %u: not handed to the present route", frame);
+            if (!got)
+                break;
+            read_back(got, rb_hud, 0, 0);
+            uint32_t* p = nullptr;
+            rb_hud.buf->Map(0, nullptr, reinterpret_cast<void**>(&p));
+            const uint32_t want = frame * 100 | 512u << 10 | 1023u << 20 | 3u << 30;
+            CHECK(p[0] == want && p[W - 1] == want, "HDR frame %u: %08x, wanted %08x", frame, p[0], want);
+            D3D12_RANGE none{0, 0};
+            rb_hud.buf->Unmap(0, &none);
+            tag_ui_and_release(fake_slot, guides, slot);
+        }
+    }
+
+    // Native HDR switches to opacity only (hdr_output's adopt()) before the ring exists: the layer goes over as R8 with
+    // the UIAlpha tag. Here from scratch at another size, like a first start.
+    {
+        constexpr DXGI_FORMAT kHdr = DXGI_FORMAT_R10G10B10A2_UNORM;
+        constexpr UINT w = W * 2;
+        set_ui_alpha_only(true);
+        CHECK(ui_alpha_only() && ui_fmt() == DXGI_FORMAT_R8_UNORM, "alpha only: UI format %d", (int)ui_fmt());
+        D3D11_TEXTURE2D_DESC ad8 = sd;
+        ad8.Width = w;
+        ad8.Format = DXGI_FORMAT_R8_UNORM;
+        ID3D11Texture2D* alpha = nullptr;
+        CHECK(SUCCEEDED(dev11->CreateTexture2D(&ad8, nullptr, &alpha)), "alpha only: layer");
+        std::vector<uint8_t> a8(w * H);
+        for (size_t i = 0; i < a8.size(); ++i)
+            a8[i] = uint8_t(i * 7 + 3);
+        ctx->UpdateSubresource(alpha, 0, nullptr, a8.data(), w, 0);
+        begin_hudless(ctx, w, H, kHdr);
+        finish_frame(ctx, alpha);
+        consume(guides, &slot);  // creates the ring
+        CHECK(g_s.ui12[0] && g_s.ui12[0]->GetDesc().Format == DXGI_FORMAT_R8_UNORM, "alpha only: ring is not R8");
+        for (uint32_t frame = 1; frame <= 3; ++frame) {
+            ID3D11Texture2D* dst = begin_hudless(ctx, w, H, kHdr);
+            finish_frame(ctx, alpha);
+            ID3D12Resource* got = dst ? consume(guides, &slot) : nullptr;
+            CHECK(got && got->GetDesc().Format == kHdr, "alpha only, frame %u: no HDR HUD-less image", frame);
+            if (!got)
+                break;
+            const int calls = g_tag.calls;
+            tag_ui_and_release(fake_slot, guides, slot);
+            CHECK(g_tag.calls == calls + 1 && g_tag.type == 0x45 && g_tag.resource == g_s.ui12[slot],
+                  "alpha only, frame %u: tag type 0x%x", frame, g_tag.type);
+            Readback rb;
+            D3D12_RESOURCE_DESC td = g_s.ui12[slot]->GetDesc();
+            UINT64 total = 0;
+            dev12->GetCopyableFootprints(&td, 0, 1, 0, &rb.fp, nullptr, nullptr, &total);
+            D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_READBACK};
+            D3D12_RESOURCE_DESC bd = rb_ui.buf->GetDesc();
+            bd.Width = std::max<UINT64>(total, UINT64(rb.fp.Footprint.RowPitch) * H + W * 4);
+            dev12->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                           IID_PPV_ARGS(&rb.buf));
+            read_back(g_s.ui12[slot], rb, 0, 0);  // its pattern check is for the 32-bit formats: compared here
+            uint8_t* p = nullptr;
+            rb.buf->Map(0, nullptr, reinterpret_cast<void**>(&p));
+            int bad = 0;
+            for (UINT y = 0; y < H; ++y)
+                for (UINT x = 0; x < w; ++x)
+                    bad += p[y * rb.fp.Footprint.RowPitch + x] != a8[y * w + x];
+            CHECK(bad == 0, "alpha only, frame %u: %d opacity pixels differ", frame, bad);
+            D3D12_RANGE none{0, 0};
+            rb.buf->Unmap(0, &none);
+            rb.buf->Release();
+        }
+        release(alpha);
+    }
+
     printf(g_fail ? "encore_uir_interop: %d FAILED\n" : "encore_uir_interop: all checks passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

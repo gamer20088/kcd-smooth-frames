@@ -14,7 +14,12 @@
 #include <cstdio>
 
 namespace kc {
-namespace overlay { bool visible() { return false; } }
+namespace overlay {  // our menu closed (open: tests/menu_marks.cpp)
+bool visible() { return false; }
+const Marks* prepare(ID3D11DeviceContext*, UINT, UINT) { return nullptr; }
+void draw_shade(ID3D11DeviceContext*, ID3D11Resource*) {}
+void on_end_frame() {}
+}
 void logf(const char* fmt, ...) {
     va_list a;
     va_start(a, fmt);
@@ -31,8 +36,20 @@ ID3D11ShaderResourceView* copy_hudless(ID3D11DeviceContext*, ID3D11Resource*) { 
 void finish_frame(ID3D11DeviceContext*, ID3D11Resource*) {}
 bool ui_alpha_only() { return t_alpha_only; }
 void set_fg_suspended(bool) {}
+void set_overlay_open(bool) {}
 void on_frame() {}
+ID3D11Texture2D* begin_hudless(ID3D11DeviceContext*, UINT, UINT, DXGI_FORMAT) { return nullptr; }
 }  // namespace encore_uir
+namespace aa {
+int active() { return 3; }
+bool temporal(int) { return true; }
+}  // namespace aa
+namespace hdr {
+void set_scene(bool) {}
+bool active() { return false; }
+void set_layers(ID3D11ShaderResourceView*, ID3D11ShaderResourceView*) {}
+bool write_hudless(ID3D11DeviceContext*, ID3D11Texture2D*, OverlayFn) { return false; }
+}  // namespace hdr
 namespace taa_dlss {
 bool scene_last_frame() { return true; }
 }  // namespace taa_dlss

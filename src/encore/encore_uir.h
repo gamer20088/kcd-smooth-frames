@@ -23,6 +23,9 @@ namespace kc::encore_uir {
 // Init thread, after MinHook is initialized. Returns false (and does nothing) if Encore is missing or differs.
 bool install();
 bool active();
+// Encore's two IDXGIFactory::CreateSwapChain (build 2.5.0 as analysed): returns the one of the factory object it hands
+// out; *replacement: the one it makes DXGI's own function jump to. *loaded: Encore is there, whatever its build.
+void* game_create_swap_chain(bool* loaded, void** replacement);
 // [encore] menu_detection: add DLSSGFlags::eEnableFullscreenMenuDetection to the present-route options.
 void set_menu_detection(bool on);
 // [encore] ui_input: alpha = tag kBufferTypeUIAlpha (R8, NVIDIA's preferred input) instead of UIColorAndAlpha.
@@ -59,7 +62,9 @@ constexpr DXGI_FORMAT kUiFormat = DXGI_FORMAT_R8G8B8A8_UNORM;  // premultiplied 
 //                 shared fence for the present route.
 ID3D11ShaderResourceView* copy_hudless(ID3D11DeviceContext* ctx, ID3D11Resource* src);
 void finish_frame(ID3D11DeviceContext* ctx, ID3D11Resource* ui);
-// Render thread: Clarity's overlay is drawn into this frame (withholds HUD-less/UI inputs; never suspends FG).
+// Instead of copy_hudless (native HDR): the shared HUD-less texture to draw into this frame, or null. Not AddRef'd.
+ID3D11Texture2D* begin_hudless(ID3D11DeviceContext* ctx, UINT w, UINT h, DXGI_FORMAT f);
+// Render thread: our menu is in this frame but not in its UI layer (withholds HUD-less/UI inputs; never suspends FG).
 void set_overlay_open(bool open);
 
 // Track RTX Encore's own menu state (withhold the UI inputs while it is drawn); on while its module is attached.

@@ -31,19 +31,22 @@ void set_output(taa_dlss::Output o) {
 
 }  // namespace
 
+// The game's own choice this session. DLSS / DLAA may put SMAA 2TX underneath; going back to Game restores this.
+static int g_game_aa = -1;
+int game_aa() { return g_game_aa >= 0 ? g_game_aa : aa::active(); }
+
 const char* aa_name(Aa a) {
-    static const char* const kNames[] = {"Off", "SMAA 1X", "SMAA 1TX", "SMAA 2TX", "FXAA", "DLAA", "DLSS"};
+    static const char* const kNames[] = {"DLSS", "DLAA", "Game AA"};
     return kNames[std::clamp(static_cast<int>(a), 0, static_cast<int>(Aa::Count) - 1)];
 }
 
-bool aa_is_dlss(Aa a) { return a == Aa::Dlaa || a == Aa::Dlss; }
-bool aa_game_vectors(Aa a) { return aa_is_dlss(a) || a == Aa::Smaa1tx || a == Aa::Smaa2tx; }
+bool aa_is_dlss(Aa a) { return a != Aa::Game; }
+bool aa_game_vectors(Aa a) { return aa_is_dlss(a) || aa::temporal(aa::active()); }
 
 Aa aa() {
-    if (taa_dlss::settings().output == taa_dlss::Output::Dlss)
-        return config().dlss_quality == 0 ? Aa::Dlaa : Aa::Dlss;
-    const int m = config().native_aa >= 0 ? config().native_aa : aa::active();
-    return m >= 0 && m < aa::kNativeCount ? static_cast<Aa>(m) : Aa::Smaa2tx;
+    if (taa_dlss::settings().output != taa_dlss::Output::Dlss)
+        return Aa::Game;
+    return config().dlss_quality == 0 ? Aa::Dlaa : Aa::Dlss;
 }
 
 void set_aa(Aa a) {
@@ -57,7 +60,6 @@ void set_aa(Aa a) {
         set_output(taa_dlss::Output::Dlss);
         taa_dlss::request_reset();
     } else {
-        config().native_aa = static_cast<int>(a);
         set_output(taa_dlss::Output::Game);
     }
     logf("controls: anti-aliasing %s", aa_name(a));
@@ -99,14 +101,12 @@ void set_menu_pause(bool on) {
 void on_frame() {
     taa_dlss::Settings& s = taa_dlss::settings();
     const bool dlss_on = s.mode == taa_dlss::Mode::On && s.output == taa_dlss::Output::Dlss && dlss::status().available;
-    const int adopted = aa::update(dlss_on, s.output == taa_dlss::Output::Game ? config().native_aa : -1);
-    if (adopted >= 0) {
-        // Changed in the game's own options: that is the user's choice too.
-        config().native_aa = adopted;
-        if (s.output == taa_dlss::Output::Dlss && !aa::temporal(adopted))
-            set_output(taa_dlss::Output::Game);
-        config_save();
-    }
+    if (dlss_on && g_game_aa < 0)
+        g_game_aa = aa::active();  // before anything is changed underneath DLSS
+    // Changed in the game's own options: remembered. With DLSS / DLAA on it waits until Game AA is chosen here.
+    const int adopted = aa::update(dlss_on, s.output == taa_dlss::Output::Game ? g_game_aa : -1);
+    if (adopted >= 0)
+        g_game_aa = adopted;
 }
 
 }  // namespace kc::controls

@@ -162,6 +162,7 @@ int main(int argc, char** argv) {
     ID3D11Texture2D* readback = nullptr;
     dev->CreateTexture2D(&rd, nullptr, &readback);
 
+    ID3D11ShaderResourceView* excess_srv = nullptr;  // t4: native HDR highlights, null in SDR
     // Returns the motion vector x at the selected pixel after both passes.
     auto run = [&](float ox, UINT rw, UINT rh, UINT x, UINT y, float perspective) -> float {
         float e[256 * 4] = {};
@@ -193,18 +194,18 @@ int main(int argc, char** argv) {
         const UINT zero[4] = {};
         ctx->ClearUnorderedAccessViewUint(cnt_uav, zero);
         ctx->CopySubresourceRegion(cnt, 0, 8, 0, 0, prev, 0, &prev_box);
-        ID3D11ShaderResourceView* srvs[4] = {colour.srv, depth.srv, vel.srv, nullptr};
+        ID3D11ShaderResourceView* srvs[5] = {colour.srv, depth.srv, vel.srv, nullptr, excess_srv};
         ID3D11UnorderedAccessView* uavs[5] = {out_c.uav, out_d.uav, out_mv.uav, cnt_uav,
                                               sky_bias_param > 0 ? out_bias.uav : nullptr};  // as taa_dlss.cpp
         ID3D11Buffer* cbs[2] = {engine, params};
         ctx->CSSetShader(prep_cs, nullptr, 0);
-        ctx->CSSetShaderResources(0, 4, srvs);
+        ctx->CSSetShaderResources(0, 5, srvs);
         ctx->CSSetUnorderedAccessViews(0, 5, uavs, nullptr);
         ctx->CSSetConstantBuffers(0, 2, cbs);
         ctx->Dispatch((rw + 7) / 8, (rh + 7) / 8, 1);
-        ID3D11ShaderResourceView* ns[4] = {};
+        ID3D11ShaderResourceView* ns[5] = {};
         ID3D11UnorderedAccessView* nu[5] = {};
-        ctx->CSSetShaderResources(0, 4, ns);
+        ctx->CSSetShaderResources(0, 5, ns);
         ctx->CSSetUnorderedAccessViews(0, 5, nu, nullptr);
 
         ctx->CSSetShader(cut_cs, nullptr, 0);
@@ -309,6 +310,48 @@ int main(int argc, char** argv) {
         failures += (off_ok ? 0 : 1) + (on_ok ? 0 : 1);
         sky_bias_param = 0.0f;
         brb->Release();
+    }
+    // Colour input: untouched in SDR (no excess bound); in HDR plus the excess, scaled down where the image was darkened.
+    {
+        const unsigned short h1 = 0x3C00, h05 = 0x3800, h025 = 0x3400, h2 = 0x4000;  // 1, 0.5, 0.25, 2
+        std::vector<unsigned short> c(W * H * 4), e(W * H * 4);
+        for (UINT i = 0; i < W * H; ++i) {
+            const bool dark = i % W >= W / 2;
+            c[i * 4] = c[i * 4 + 1] = c[i * 4 + 2] = dark ? h025 : h05;
+            e[i * 4] = e[i * 4 + 1] = e[i * 4 + 2] = h2;
+            c[i * 4 + 3] = h1;
+            e[i * 4 + 3] = h05;  // the tone mapper drew 0.5 everywhere
+        }
+        Tex ex = make(dev, W, H, DXGI_FORMAT_R16G16B16A16_FLOAT, false);
+        ctx->UpdateSubresource(colour.tex, 0, nullptr, c.data(), W * 8, 0);
+        ctx->UpdateSubresource(ex.tex, 0, nullptr, e.data(), W * 8, 0);
+        D3D11_TEXTURE2D_DESC cd{};
+        out_c.tex->GetDesc(&cd);
+        cd.Usage = D3D11_USAGE_STAGING;
+        cd.BindFlags = 0;
+        cd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ID3D11Texture2D* crb = nullptr;
+        dev->CreateTexture2D(&cd, nullptr, &crb);
+        auto half_at = [&](UINT x) {
+            ctx->CopyResource(crb, out_c.tex);
+            D3D11_MAPPED_SUBRESOURCE m;
+            ctx->Map(crb, 0, D3D11_MAP_READ, 0, &m);
+            const unsigned short v = static_cast<const unsigned short*>(m.pData)[x * 4];
+            ctx->Unmap(crb, 0);
+            return v;
+        };
+        auto value = [](unsigned short v) { return std::ldexp(1.0f + (v & 1023) / 1024.0f, ((v >> 10) & 31) - 15); };
+        run(0.01f, W, H, 0, 0, 0);
+        const bool sdr = half_at(10) == h05 && half_at(W - 10) == h025;
+        excess_srv = ex.srv;
+        run(0.01f, W, H, 0, 0, 0);
+        excess_srv = nullptr;
+        const float lit = value(half_at(10)), dark = value(half_at(W - 10));
+        const bool hdr = std::fabs(lit - 2.5f) < 0.01f && std::fabs(dark - (0.25f + 2.0f * 0.2539f / 0.5039f)) < 0.01f;
+        printf("%s: SDR colour input is bit-identical\n", sdr ? "ok  " : "FAIL");
+        printf("%s: HDR colour input %.3f, darkened %.3f\n", hdr ? "ok  " : "FAIL", lit, dark);
+        failures += (sdr ? 0 : 1) + (hdr ? 0 : 1);
+        crb->Release();
     }
     if (failures) {
         printf("FAIL: %d case(s)\n", failures);

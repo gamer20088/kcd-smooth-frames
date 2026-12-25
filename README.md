@@ -2,7 +2,7 @@
 
 *Formerly KCD NativeFG.*
 
-Adds **DLSS**, **DLAA** and **frame generation** to **Kingdom Come: Deliverance** (the first game, DirectX 11), with
+Adds **DLSS**, **DLAA**, **frame generation** and **native HDR** to **Kingdom Come: Deliverance** (the first game, DirectX 11), with
 an in-game menu on the **Delete** key.
 
 Unofficial. Not affiliated with Warhorse Studios, Deep Silver or NVIDIA.
@@ -10,9 +10,12 @@ Unofficial. Not affiliated with Warhorse Studios, Deep Silver or NVIDIA.
 ## What it does
 
 - **DLAA or DLSS** in place of the game's anti-aliasing: sharper, steadier image, or more FPS with DLSS
-  (Quality, Balanced, Performance, Ultra Performance).
+  (Quality, Balanced, Performance, Ultra Performance). It always uses DLSS model E, which looks best in this game.
+  Prefer the game's own anti-aliasing? Pick **Game AA** and it stays in charge.
 - **Frame generation** (2x to 6x, or Dynamic toward a target FPS) using the game's real motion data, so movement
   looks clean.
+- **Native HDR** (optional): the sun, sky, fire and reflections keep the brightness the game normally cuts off, up to
+  what your display can show. Separate brightness for the world and for menus.
 - **No warped HUD:** the compass, icons and interaction text stay sharp while frames are generated.
 - **Pauses by itself** on the map, inventory, menus and loading screens.
 - **In-game menu** (Delete) styled to fit the game: graphics, frame generation, FPS limit, NVIDIA Reflex, FPS counter.
@@ -44,6 +47,15 @@ Prefer a script? `tools/Install-KCDSmoothFrames.ps1` does the same from PowerShe
 (`powershell -ExecutionPolicy Bypass -File .\Install-KCDSmoothFrames.ps1`).
 
 **Can't be combined with** other mods that use a `dinput8.dll` (Ultimate ASI Loader, the full KCD1 Clarity).
+
+## HDR
+
+1. Switch HDR on in Windows for the game's display **before** starting the game (Win+Alt+B).
+2. In game: **Delete > Display > HDR**. The switch works live, so you can compare.
+3. Set **Image brightness** (the world) and **Menu brightness** (inventory, map, menus, HUD) to taste.
+
+Turn off RTX HDR, Windows Auto HDR and other HDR mods for this game: two at once look wrong. If HDR can't start, the game
+runs as usual and the menu says why.
 
 ## Problems?
 

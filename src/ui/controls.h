@@ -7,12 +7,13 @@
 // rtx-encore.jsonc for RTX Encore's) and applies it live where the backend allows. The interface only draws.
 namespace kc::controls {
 
-// Anti-aliasing: the game's own modes (KCD1 r_AntialiasingMode 0-4), then NVIDIA DLAA and DLSS.
-enum class Aa { Off, Smaa1x, Smaa1tx, Smaa2tx, Fxaa, Dlaa, Dlss, Count };
+// Anti-aliasing: DLSS, DLAA, or whatever the game's own options say (r_AntialiasingMode).
+enum class Aa { Dlss, Dlaa, Game, Count };
 const char* aa_name(Aa a);
 Aa aa();
 void set_aa(Aa a);
 bool aa_is_dlss(Aa a);
+int game_aa();               // the mode chosen in the game's options (aa::Native), -1 unknown
 bool aa_game_vectors(Aa a);  // the mode gives RTX Encore the game's motion vectors
 int dlss_quality();          // 1 Quality .. 4 Ultra Performance
 void set_dlss_quality(int q);

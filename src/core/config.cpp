@@ -56,7 +56,6 @@ void config_load(const std::wstring& path) {
     g_config.dump_shaders = dump;
     g_config.gpu_timing = GetPrivateProfileIntW(L"diagnostics", L"gpu_timing", g_config.gpu_timing, f) != 0;
     g_config.ui_depth_alignment = GetPrivateProfileIntW(L"dlss", L"ui_depth_alignment", g_config.ui_depth_alignment, f) != 0;
-    g_config.dlss_preset = GetPrivateProfileIntW(L"dlss", L"preset", g_config.dlss_preset, f);
     g_config.velocity16 = GetPrivateProfileIntW(L"dlss", L"velocity16", g_config.velocity16, f) != 0;
     g_config.velocity_cleanup = GetPrivateProfileIntW(L"dlss", L"velocity_cleanup", g_config.velocity_cleanup, f) != 0;
     g_config.force_halton = GetPrivateProfileIntW(L"dlss", L"force_halton", g_config.force_halton, f) != 0;
@@ -74,7 +73,6 @@ void config_load(const std::wstring& path) {
     auto geti = [&](const wchar_t* sec, const wchar_t* key, int def) {
         return static_cast<int>(GetPrivateProfileIntW(sec, key, def, f));
     };
-    g_config.native_aa = std::clamp(geti(L"general", L"native_aa", g_config.native_aa), -1, 4);
     g_config.skip_hidden_dlaa = geti(L"performance", L"skip_hidden_dlaa", g_config.skip_hidden_dlaa) != 0;
     g_config.stable_menus = geti(L"dlss", L"stable_menus", g_config.stable_menus) != 0;
     g_config.dlaa_motion_blur = geti(L"dlss", L"dlaa_motion_blur", g_config.dlaa_motion_blur) != 0;
@@ -82,6 +80,12 @@ void config_load(const std::wstring& path) {
     g_config.replace_encore_menu = geti(L"ui", L"replace_encore_menu", g_config.replace_encore_menu) != 0;
     g_config.fg_toggle_key = static_cast<UINT>(std::clamp(geti(L"ui", L"fg_toggle_key", 0), 0, 255));
     g_config.fps_corner = std::clamp(geti(L"ui", L"fps_corner", 0), 0, 3);
+    g_config.hdr_enabled = geti(L"hdr", L"enabled", g_config.hdr_enabled) != 0;
+    g_config.hdr_output = geti(L"hdr", L"output", g_config.hdr_output) != 0;
+    g_config.hdr_paper_white = std::clamp(geti(L"hdr", L"paper_white", g_config.hdr_paper_white), 80, 500);
+    g_config.hdr_menu_white = std::clamp(geti(L"hdr", L"menu_white", g_config.hdr_menu_white), 80, 500);
+    const int hdr_peak = geti(L"hdr", L"peak", 0);
+    g_config.hdr_peak = hdr_peak <= 0 ? 0 : std::clamp(hdr_peak, 200, 10000);
     g_config.limiter_fps = std::clamp(geti(L"limiter", L"fps", 0), 0, 1000);
     // Revision 2+: the interface uses Delete (RTX Encore's key; Encore runs without its own menu). Keys that competed
     // with RTX Encore's own settings file or belonged to retired experiments are removed: arch_spoof (failed
@@ -97,6 +101,8 @@ void config_load(const std::wstring& path) {
     for (const wchar_t* k : {L"arch_spoof", L"unlock_mfg", L"fg_multiplier", L"reflex_mode", L"fps_limit", L"vsync"})
         WritePrivateProfileStringW(L"encore", k, nullptr, f);
     WritePrivateProfileStringW(L"game", nullptr, nullptr, f);
+    WritePrivateProfileStringW(L"general", L"native_aa", nullptr, f);  // the game's own setting now
+    WritePrivateProfileStringW(L"dlss", L"preset", nullptr, f);        // always E now
     WritePrivateProfileStringW(L"limiter", L"target", nullptr, f);  // one control now
     logf("config: %ls: mode %d, output %s, preset %d, velocity16 %d, velocity_cleanup %d, force_halton %d, cut_guard %d, "
          "map_fix %d, encore uir %d menu_detection %d ui_input %d menu_suspend %d menu_coverage %d menu_draws %d options_detour %d", f,
@@ -127,7 +133,6 @@ void config_save() {
     WritePrivateProfileStringW(L"dlss", L"edge_clamp", g_config.edge_clamp ? L"1" : L"0", f);
     WritePrivateProfileStringW(L"diagnostics", L"gpu_timing", g_config.gpu_timing ? L"1" : L"0", f);
     WritePrivateProfileStringW(L"dlss", L"ui_depth_alignment", g_config.ui_depth_alignment ? L"1" : L"0", f);
-    WritePrivateProfileStringW(L"dlss", L"preset", std::to_wstring(g_config.dlss_preset).c_str(), f);
     WritePrivateProfileStringW(L"dlss", L"velocity16", g_config.velocity16 ? L"1" : L"0", f);
     WritePrivateProfileStringW(L"dlss", L"velocity_cleanup", g_config.velocity_cleanup ? L"1" : L"0", f);
     WritePrivateProfileStringW(L"dlss", L"force_halton", g_config.force_halton ? L"1" : L"0", f);
@@ -143,7 +148,6 @@ void config_save() {
     auto puti = [&](const wchar_t* sec, const wchar_t* key, int v) {
         WritePrivateProfileStringW(sec, key, std::to_wstring(v).c_str(), f);
     };
-    puti(L"general", L"native_aa", g_config.native_aa);
     puti(L"performance", L"skip_hidden_dlaa", g_config.skip_hidden_dlaa);
     puti(L"dlss", L"stable_menus", g_config.stable_menus);
     puti(L"dlss", L"dlaa_motion_blur", g_config.dlaa_motion_blur);
@@ -152,6 +156,11 @@ void config_save() {
     puti(L"ui", L"fg_toggle_key", static_cast<int>(g_config.fg_toggle_key));
     puti(L"ui", L"fps_corner", g_config.fps_corner);
     puti(L"limiter", L"fps", g_config.limiter_fps);
+    puti(L"hdr", L"enabled", g_config.hdr_enabled);
+    puti(L"hdr", L"output", g_config.hdr_output);
+    puti(L"hdr", L"paper_white", g_config.hdr_paper_white);
+    puti(L"hdr", L"menu_white", g_config.hdr_menu_white);
+    puti(L"hdr", L"peak", g_config.hdr_peak);
     puti(L"ui", L"config_rev", 4);
 }
 
