@@ -19,7 +19,6 @@ struct Status {
     bool available = false;      // NGX initialised and DLSS SR supported on this GPU/driver
     int init_result = 0;         // NVSDK_NGX_Result of Init / capability query, if it failed
     bool needs_driver = false;
-    bool older_rtx = false;      // RTX 20 / 30: the newer models cost several times more there
     bool feature_created = false;
     int create_result = 0;
     int last_eval_result = 0;
@@ -32,7 +31,6 @@ struct Status {
     // What the DLSS runtime reports it runs, from its own log ("Using App hint Preset K", "App hint Preset E is
     // not available, using title default Preset K", "Using DRS Overridden Preset ..."): not what we asked for.
     char running_preset[8] = {};  // letter, e.g. "K"; empty until a feature was created
-    int requested_preset = 0;      // config().dlss_preset when the feature was created
     bool preset_rejected = false;  // the last create's hint was refused by the runtime
     bool preset_overridden = false;  // the driver (NVIDIA app / DRS) overrides our hint
     // Startup probe (one temporary feature per candidate, released at once): -1 unknown, 0 refused, 1 runs it.

@@ -1040,20 +1040,10 @@ static void page_graphics() {
             ImGui::EndDisabled();
         }
         if (controls::aa_is_dlss(cur)) {
-            row("DLSS model", "Standard (E): light and steady, the best choice for most cards.\n"
-                              "New (M): NVIDIA's newer kind of model. It costs more, so it is meant for RTX 40 and 50 "
-                              "cards; it works on RTX 20 and 30 but takes a lot more FPS. Applies at once.");
-            static const char* const kModels[] = {"Standard   (any RTX card)", "New   (RTX 40 and 50 cards)"};
-            int model = config().dlss_preset == Config::kPresetM;
-            if (combo("##dlss_model", &model, kModels, 2)) {
-                config().dlss_preset = model ? Config::kPresetM : Config::kPresetE;
-                config_save();
-            }
-            const char* const wanted = model ? "M" : "E";
-            if (d.feature_created && config().dlss_preset == d.requested_preset && d.running_preset[0] &&
-                strcmp(d.running_preset, wanted) != 0)
-                value_row("Running model", "Not the chosen model.", col::kWarn, "%s%s", d.running_preset,
-                          d.preset_overridden ? "  (NVIDIA driver override)" : "  (the chosen one isn't available here)");
+            if (d.feature_created && d.running_preset[0] && strcmp(d.running_preset, "E") != 0)
+                value_row("DLSS model", "This mod uses model E, the best one for this game. Something else is running.",
+                          col::kWarn, "%s%s", d.running_preset,
+                          d.preset_overridden ? "  (NVIDIA driver override)" : "  (E not available here)");
             if (d.init_tried && !d.available)
                 value_row("Status", nullptr, col::kBad, "DLSS is not available on this system");
             else if (st.menu_stabilized)
@@ -1066,8 +1056,6 @@ static void page_graphics() {
         }
         rows_end();
     }
-    if (controls::aa_is_dlss(cur) && config().dlss_preset == Config::kPresetM && d.older_rtx)
-        note(col::kWarn, "The New model is slow on RTX 20 and 30 cards. Standard gives you more FPS.");
     if (!controls::aa_game_vectors(cur))
         note(col::kWarn, "The game's current mode gives no motion data: frame generation estimates it. SMAA 2TX is better.");
 

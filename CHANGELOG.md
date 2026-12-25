@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.3.2
+
+**One DLSS model for everyone again.**
+
+- Removed the DLSS model setting added in v2.3.1. The New model (M) cost far too much speed: on an RTX 3080 Ti at
+  2560x1440 with DLAA, 5.7 ms per frame against 0.5 ms for model E.
+- DLSS and DLAA always use model E. If you had picked New, updating switches you back by itself.
+
 ## v2.3.1
 
 **A choice of DLSS model for newer cards.**

@@ -77,8 +77,5 @@ int main() {
     shot("hdr_refused", 2560, 1440);
     taa_dlss::settings().output = taa_dlss::Output::Dlss;
     shot("graphics", 2560, 1440, overlay::Page::Graphics);
-    config().dlss_preset = Config::kPresetM;
-    const_cast<dlss::Status&>(dlss::status()).older_rtx = true;
-    shot("graphics_new", 2560, 1440, overlay::Page::Graphics);
     ExitProcess(0);
 }

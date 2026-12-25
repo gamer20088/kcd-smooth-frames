@@ -70,8 +70,6 @@ powershell -ExecutionPolicy Bypass -File .\Install-KCDSmoothFrames.ps1
 - **Best image:** DLAA.
 - **More FPS:** DLSS, starting with Quality.
 - **Smoother motion:** add frame generation at 2x to either one.
-- **DLSS model:** keep **Standard**. On an RTX 40 or 50 card you can also try **New**, NVIDIA's newer model. It is slow on
-  RTX 20 and 30 cards.
 
 ### Turning on HDR
 

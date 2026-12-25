@@ -1,12 +1,10 @@
 #include "upscaler/dlss.h"
 
 #include <windows.h>
-#include <dxgi.h>
 
 #include <psapi.h>
 
 #include <cstdio>
-#include <cwctype>
 #include <iterator>
 
 #include <nvsdk_ngx.h>
@@ -28,6 +26,7 @@ static NVSDK_NGX_Parameter* g_params;
 static NVSDK_NGX_Handle* g_feature;
 static Settings g_feature_settings;
 static int g_feature_preset;     // the hint given to the runtime
+static int g_feature_requested;  // config().dlss_preset when the feature was created (E may fall back)
 static bool g_recreate;
 
 Settings& settings() { return g_settings; }
@@ -141,25 +140,8 @@ static void detect_optiscaler() {
     logf("dlss: no OptiScaler in the process");
 }
 
-// By name: "NVIDIA GeForce RTX 3080 Ti", "... RTX 2060 ...". Only for the note in the menu.
-static bool is_older_rtx(ID3D11Device* device) {
-    IDXGIDevice* dxgi = nullptr;
-    IDXGIAdapter* adapter = nullptr;
-    DXGI_ADAPTER_DESC desc{};
-    if (SUCCEEDED(device->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgi)))) {
-        if (SUCCEEDED(dxgi->GetAdapter(&adapter))) {
-            adapter->GetDesc(&desc);
-            adapter->Release();
-        }
-        dxgi->Release();
-    }
-    const wchar_t* p = wcsstr(desc.Description, L"GeForce RTX ");
-    return p && (p[12] == L'2' || p[12] == L'3') && iswdigit(p[15]);  // four digits
-}
-
 static bool init(ID3D11Device* device) {
     g_status.init_tried = true;
-    g_status.older_rtx = is_older_rtx(device);
     detect_optiscaler();
     const std::wstring& dir = state().mod_dir;
     const wchar_t* paths[] = {dir.c_str()};
@@ -231,7 +213,7 @@ bool ensure(ID3D11DeviceContext* ctx, UINT in_width, UINT in_height, UINT out_wi
                 g_settings.is_hdr == g_feature_settings.is_hdr &&
                 g_settings.depth_inverted == g_feature_settings.depth_inverted &&
                 g_settings.mv_jittered == g_feature_settings.mv_jittered &&
-                config().dlss_preset == g_status.requested_preset;
+                config().dlss_preset == g_feature_requested;
     if (same)
         return true;
 
@@ -241,7 +223,7 @@ bool ensure(ID3D11DeviceContext* ctx, UINT in_width, UINT in_height, UINT out_wi
     }
     g_recreate = false;
     g_feature_settings = g_settings;
-    g_status.requested_preset = g_feature_preset = config().dlss_preset;
+    g_feature_requested = g_feature_preset = config().dlss_preset;
     // E without a confirmed probe: fall back to the default (never ask the runtime for a model it may refuse).
     if (g_feature_preset == 5 && g_status.cnn_e_supported != 1) {
         logf("dlss: preset E not confirmed by the runtime probe; using the default model");
