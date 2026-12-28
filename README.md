@@ -30,7 +30,7 @@ Every feature is optional. Prefer the game's own anti-aliasing? Pick **Game AA**
 
 ## What you need
 
-- Kingdom Come: Deliverance, Steam version 1.9.x
+- Kingdom Come: Deliverance **version 1.9.8**. The bottom left of the main menu should say `1.9.8-404-504czj4`
 - An NVIDIA RTX graphics card with a recent driver
 - Hardware-accelerated GPU scheduling switched on in Windows (for frame generation)
 - For HDR: an HDR display
@@ -82,6 +82,8 @@ Turn off RTX HDR, Windows Auto HDR and other HDR mods for this game. Two at once
 ## Problems?
 
 - **Something is off or missing:** open **Delete > Advanced > Diagnostics**. It shows what is running.
+- **"Engine functions not found":** your game isn't version 1.9.8. Update it.
+- **"nvngx_dlssnr.dll not found":** normal. The mod doesn't use that file, so don't download it.
 - **Another mod stopped working:** this one can't be combined with mods that use their own `dinput8.dll`, such as
   Ultimate ASI Loader or the full KCD1 Clarity.
 - **Still stuck?** [Open an issue](../../issues/new/choose) and attach every `.log` file from `Bin\Win64` in the game

@@ -8,7 +8,7 @@ Unofficial. Not affiliated with Warhorse Studios, Deep Silver or NVIDIA.
 
 Requirements
 ------------
-- Kingdom Come: Deliverance, Steam 1.9.x.
+- Kingdom Come: Deliverance version 1.9.8 (the main menu should say 1.9.8-404-504czj4).
 - NVIDIA RTX graphics card, recent driver, Hardware-accelerated GPU scheduling on.
 
 Install (recommended)
