@@ -68,7 +68,7 @@ const std::pair<const char*, const char*> kStreamlineFiles[] = {
     {"nvngx_dlssg.dll", "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7"},
 };
 constexpr const char* kKcdAppId = "379430";
-constexpr int kModResource = 101;
+constexpr int kModResource = 101, kSettingsResource = 102;
 
 using Bytes = std::vector<uint8_t>;
 using Log = std::function<void(const std::wstring&)>;
@@ -360,12 +360,16 @@ bool is_our_mod(const fs::path& p) {
     return has("kcd_clarity.ini") && has("rtx-encore");
 }
 
-Bytes embedded_mod() {
-    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(kModResource), RT_RCDATA);
+Bytes embedded(int id) {
+    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
     HGLOBAL h = res ? LoadResource(nullptr, res) : nullptr;
     const uint8_t* p = h ? static_cast<const uint8_t*>(LockResource(h)) : nullptr;
     if (!p) fail(L"this setup is damaged (mod file missing); download it again");
-    Bytes b(p, p + SizeofResource(nullptr, res));
+    return Bytes(p, p + SizeofResource(nullptr, res));
+}
+
+Bytes embedded_mod() {
+    Bytes b = embedded(kModResource);
     if (sha_bytes(b) != MOD_DLL_SHA256) fail(L"this setup is damaged (mod file corrupted); download it again");
     return b;
 }
@@ -375,18 +379,40 @@ struct Payload {
     std::map<std::string, std::string> pinned;           // runtime files: name -> pinned hash
 };
 
-Payload build_payload(const fs::path& cache, const Log& log, const Progress& progress) {
+// Runtime files already in the game folder with the pinned hash are used as they are: an update then downloads nothing.
+Payload build_payload(const fs::path& bin, const fs::path& cache, const Log& log, const Progress& progress) {
     Payload p;
-    fs::path enc = get_verified(kEncore, cache, log, progress);
-    p.files.emplace_back("version.dll", extract(enc, "rtx-encore.dll", kEncoreDllSha));
+    auto installed = [&](const char* name, const char* sha) {
+        std::error_code ec;
+        return fs::exists(bin / name, ec) && sha_file(bin / name) == sha;
+    };
     p.pinned["version.dll"] = kEncoreDllSha;
-    fs::path sl = get_verified(kStreamline, cache, log, progress);
+    if (installed("version.dll", kEncoreDllSha))
+        p.files.emplace_back("version.dll", read_file(bin / L"version.dll"));
+    else
+        p.files.emplace_back("version.dll", extract(get_verified(kEncore, cache, log, progress), "rtx-encore.dll", kEncoreDllSha));
+    fs::path sl;
     for (auto [name, sha] : kStreamlineFiles) {
-        p.files.emplace_back(name, extract(sl, name, sha));
         p.pinned[name] = sha;
+        if (installed(name, sha)) {
+            p.files.emplace_back(name, read_file(bin / name));
+            continue;
+        }
+        if (sl.empty()) sl = get_verified(kStreamline, cache, log, progress);
+        p.files.emplace_back(name, extract(sl, name, sha));
     }
     p.files.emplace_back("dinput8.dll", embedded_mod());
     return p;
+}
+
+// The downloads (about 470 MB) are only needed while installing. Removes just the files setup itself saved there.
+void clean_cache(const fs::path& cache, const Log& log) {
+    std::error_code ec;
+    bool any = false;
+    for (const Source* src : {&kEncore, &kStreamline}) any |= fs::remove(cache / fs::path(src->url).filename(), ec);
+    fs::remove(cache, ec);                // only if empty
+    fs::remove(cache.parent_path(), ec);  // only if empty
+    if (any) log(L"    removed the downloaded zips");
 }
 
 // ---- State (Bin\Win64\.kcd-encore\manifest.json) ---------------------------------------------------------------------------
@@ -452,7 +478,7 @@ void install(const fs::path& bin, const fs::path& cache, bool force, const AskFo
              const Progress& progress) {
     if (game_running()) fail(L"Close Kingdom Come: Deliverance first.");
     State s = load_state(bin);
-    Payload p = build_payload(cache, log, progress);
+    Payload p = build_payload(bin, cache, log, progress);
     progress(-1);
     std::map<std::string, std::string> payload_sha;
     for (const auto& [name, data] : p.files) payload_sha[name] = sha_bytes(data);
@@ -486,7 +512,7 @@ void install(const fs::path& bin, const fs::path& cache, bool force, const AskFo
             fs::copy_file(t, tx_dir / name, fs::copy_options::overwrite_existing);
             // An older copy of this mod that no installer recorded (copied by hand) is an upgrade: kept as a backup,
             // but Uninstall removes the mod instead of bringing the old version back without its runtime.
-            if (name == "dinput8.dll" && s.owned(name).empty() && is_our_mod(t))
+            if (name == "dinput8.dll" && s.owned(name) != sha_file(t) && is_our_mod(t))
                 created.a.push_back(json::Value::str(name));
             else
                 replaced.a.push_back(json::Value::str(name));
@@ -496,6 +522,14 @@ void install(const fs::path& bin, const fs::path& cache, bool force, const AskFo
         write_file(t, data.data(), data.size());
         s.files().set(name, json::Value::str(payload_sha[name]));
         log(L"    installed " + widen(name));
+    }
+    // The runtime's start settings (its own menu off), so that menu is hidden from the first start. Never replaces an
+    // existing file; the runtime adds the settings that are missing. Not recorded: it is a settings file, like the ini.
+    const fs::path settings = bin / L"rtx-encore.jsonc";
+    if (std::error_code ec; !fs::exists(settings, ec)) {
+        const Bytes b = embedded(kSettingsResource);
+        write_file(settings, b.data(), b.size());
+        log(L"    installed rtx-encore.jsonc (settings)");
     }
     json::Value t = json::Value::obj();
     t.set("id", json::Value::str(narrow(id)));
@@ -549,7 +583,7 @@ void uninstall(const fs::path& bin, const Log& log) {
     }
     std::error_code ec;
     fs::remove_all(s.dir, ec);
-    log(L"Uninstalled. Your settings file (kcd_clarity.ini) and logs were left in place.");
+    log(L"Uninstalled. Your settings files (kcd_clarity.ini, rtx-encore.jsonc) and logs were left in place.");
 }
 
 struct Status {
@@ -603,8 +637,13 @@ int run_cli(int argc, wchar_t** argv) {
         fs::path bin = g / L"Bin" / L"Win64";
         fs::path c = cache.empty() ? fs::path(_wgetenv(L"LOCALAPPDATA")) / L"KCDSmoothFrames" / L"cache" : fs::path(cache);
         log(L"Game: " + g.wstring());
-        if (action == L"install") install(bin, c, force, [](const std::wstring&) { return false; }, log, progress);
-        else if (action == L"uninstall") uninstall(bin, log);
+        if (action == L"install") {
+            install(bin, c, force, [](const std::wstring&) { return false; }, log, progress);
+            if (cache.empty()) clean_cache(c, log);  // a folder passed with --cache is kept
+        } else if (action == L"uninstall") {
+            uninstall(bin, log);
+            if (cache.empty()) clean_cache(c, log);
+        }
         else if (action == L"rollback") { if (game_running()) fail(L"Close the game first."); rollback(bin, log); }
         else log(get_status(bin).text);
         return 0;
@@ -660,16 +699,18 @@ void start(bool do_install) {
         Progress progress = [](int pct) { PostMessageW(g_wnd, WM_APP_PROGRESS, WPARAM(pct), 0); };
         bool ok = true;
         try {
+            const fs::path cache = fs::path(_wgetenv(L"LOCALAPPDATA")) / L"KCDSmoothFrames" / L"cache";
             if (do_install) {
-                fs::path cache = fs::path(_wgetenv(L"LOCALAPPDATA")) / L"KCDSmoothFrames" / L"cache";
                 install(bin, cache, false,
                         [](const std::wstring& q) {
                             return MessageBoxW(g_wnd, q.c_str(), L"KCD Smooth Frames Setup", MB_YESNO | MB_ICONWARNING) == IDYES;
                         },
                         log, progress);
+                clean_cache(cache, log);
                 log(L"\r\nStart the game, restart it once (the first start sets things up), then press Delete.");
             } else {
                 uninstall(bin, log);
+                clean_cache(cache, log);
             }
         } catch (const std::exception& e) {
             ok = false;

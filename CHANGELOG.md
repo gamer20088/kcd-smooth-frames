@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The frame generation runtime's own menu is now hidden from the very first start, not only after the first restart.
+- The setup deletes its downloads (about 470 MB) when it is done, also ones left by older versions.
+- Updating downloads nothing when the runtime files are already installed.
+- Uninstall also removes the mod when its `dinput8.dll` had been replaced by hand.
+
 ## v2.3.2
 
 **One DLSS model for everyone again.**

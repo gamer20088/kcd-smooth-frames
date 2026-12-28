@@ -1,0 +1,48 @@
+{
+  "compatibility": {
+    "disableInGameMenu": false
+  },
+  "keyboardShortcuts": {
+    "disableKeybinds": false,
+    "hotkeyFixed2": "",
+    "hotkeyFixed3": "",
+    "hotkeyFixed4": "",
+    "hotkeyFixed5": "",
+    "hotkeyFixed6": "",
+    "hotkeyMultiplierUp": "",
+    "hotkeyMultiplierDown": "",
+    "hotkeyToggleDynamic": "",
+    "hotkeyTargetFpsUp": "",
+    "hotkeyTargetFpsDown": "",
+    "hotkeyGameMode": "",
+    "hotkeyOverlay": "",
+    "hotkeyOverlayPosition": "",
+    "hotkeySrCapture": "",
+    "hotkeyToggleNr": ""
+  },
+  "menuState": {
+    "menuKey": 255,
+    "menuFirstLaunchShown": true
+  },
+  "overlay": {
+    "showOverlay": false
+  },
+  "renderingEngines": {
+    "frameGenerationEngine": "dlss-fg"
+  },
+  "frameGeneration": {
+    "frameGenerationWithoutGameFg": true
+  },
+  "dlssSuperResolution": {
+    "presentOpticalFlow": "game",
+    "nativeSrEnabled": false,
+    "dlssWithoutGameDlss": false,
+    "dlssRenderScale": "game"
+  },
+  "dlssPresets": {
+    "dlssSrPreset": "game"
+  },
+  "superResolutionSharpening": {
+    "srSharpening": "off"
+  }
+}

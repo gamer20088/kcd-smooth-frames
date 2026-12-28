@@ -5,8 +5,8 @@
 .DESCRIPTION
     Install   Downloads the frame generation runtime and NVIDIA Streamline SDK 2.14.16 from their official releases,
               verifies every hash, downloads this add-on's release, backs up what it replaces and installs
-              into Bin\Win64. Writes configuration files only if the release includes them.
-    Update    Same, but keeps the existing configuration files.
+              into Bin\Win64. Writes configuration files only if there are none yet, and deletes the downloads after.
+    Update    Same as Install. Existing configuration files are always kept.
     Rollback  Undoes the last Install/Update (restores replaced files, removes files it added).
     Uninstall Removes every file this installer owns (only if unchanged since it installed it) and restores what was
               there before the first install. Unrelated mods and files are never touched.
@@ -32,6 +32,7 @@ param(
     [switch]$Force                                      # replace a foreign dinput8.dll/version.dll (backed up)
 )
 $ErrorActionPreference = 'Stop'
+$KeepCache = $PSBoundParameters.ContainsKey('CacheDir')
 
 # ---- Pinned sources and hashes ----------------------------------------------------------------------------------------
 $Encore = @{
@@ -112,17 +113,23 @@ function Expand-To($zip) {
 }
 
 # Returns a hashtable name -> source path, every file checked against its pinned hash.
-function Get-Payload {
+# Runtime files already in the game folder with the pinned hash are used as they are (an update downloads nothing).
+function Get-Payload($bin) {
     $payload = [ordered]@{}
+    $have = { param($n, $h) $t = Join-Path $bin $n; (Test-Path $t) -and (Get-Sha $t) -eq $h }
+    if (& $have 'version.dll' $Encore.Dll) { $payload['version.dll'] = Join-Path $bin 'version.dll' } else {
     $enc = Expand-To (Get-Verified $Encore.Url $Encore.Zip)
     $dll = Get-ChildItem $enc -Recurse -Filter 'rtx-encore.dll' | Where-Object { (Get-Sha $_.FullName) -eq $Encore.Dll } |
         Select-Object -First 1
     if (-not $dll) { throw 'The frame generation runtime with the pinned hash was not found in its download.' }
     $payload['version.dll'] = $dll.FullName
+    }
 
-    $sl = Expand-To (Get-Verified $Streamline.Url $Streamline.Zip)
+    $sl = $null
     foreach ($name in $Streamline.Files.Keys) {
         $want = $Streamline.Files[$name]
+        if (& $have $name $want) { $payload[$name] = Join-Path $bin $name; continue }
+        if (-not $sl) { $sl = Expand-To (Get-Verified $Streamline.Url $Streamline.Zip) }
         $hit = Get-ChildItem $sl -Recurse -Filter $name | Where-Object { (Get-Sha $_.FullName) -eq $want } | Select-Object -First 1
         if (-not $hit) { throw "$name with the pinned hash not found in Streamline SDK 2.14.16." }
         $payload[$name] = $hit.FullName
@@ -168,9 +175,9 @@ function Assert-GameClosed {
     if (Get-Process KingdomCome -ErrorAction SilentlyContinue) { throw 'Close Kingdom Come: Deliverance first.' }
 }
 
-function Invoke-Install($bin, [bool]$keepConfig) {
+function Invoke-Install($bin) {
     $s = Get-State $bin
-    $payload = Get-Payload
+    $payload = Get-Payload $bin
     $known = @{}; foreach ($k in $Streamline.Files.Keys) { $known[$k] = $Streamline.Files[$k] }; $known['version.dll'] = $Encore.Dll
     # Refuse to replace another mod's proxy DLL unless -Force.
     foreach ($proxy in 'version.dll', 'dinput8.dll') {
@@ -189,7 +196,11 @@ function Invoke-Install($bin, [bool]$keepConfig) {
     $before = @{}; foreach ($k in $s.Files.Keys) { $before[$k] = $s.Files[$k] }
     foreach ($name in $payload.Keys) {
         $t = Join-Path $bin $name
-        if ($ConfigFiles -contains $name -and $keepConfig -and (Test-Path $t)) { Write-Host "    keep $name"; continue }
+        if ($ConfigFiles -contains $name) {   # settings: only when absent, and never recorded or removed
+            if (Test-Path $t) { Write-Host "    keep $name" }
+            else { Copy-Item -LiteralPath $payload[$name] $t; Write-Host "    $name (settings)" }
+            continue
+        }
         if (Test-Path $t) {
             if ((Get-Sha $t) -eq (Get-Sha $payload[$name])) { $s.Files[$name] = Get-Sha $t; continue }
             Copy-Item -LiteralPath $t (Join-Path $txDir $name) -Force
@@ -202,6 +213,17 @@ function Invoke-Install($bin, [bool]$keepConfig) {
     $s.Tx = @($s.Tx) + [pscustomobject]@{ id = $stamp; release = $Release; created = $created; replaced = $replaced; before = $before }
     Save-State $s
     Write-Step "Done: $($created.Count) added, $($replaced.Count) replaced (backups in $txDir)"
+}
+
+# The downloads are only needed while installing. A folder passed with -CacheDir is kept.
+function Clear-Downloads {
+    if ($KeepCache) { return }
+    foreach ($u in $Encore.Url, $Streamline.Url) {
+        $zip = Join-Path $CacheDir ([IO.Path]::GetFileName($u))
+        foreach ($p in $zip, ($zip -replace '\.zip$', '')) {
+            if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+        }
+    }
 }
 
 function Invoke-Rollback($bin) {
@@ -254,8 +276,8 @@ if (-not (Test-Path (Join-Path $bin 'KingdomCome.exe'))) { throw "KingdomCome.ex
 Write-Step "$Action in $bin"
 switch ($Action) {
     'Status'    { Show-Status $bin }
-    'Install'   { Assert-GameClosed; Invoke-Install $bin $false }
-    'Update'    { Assert-GameClosed; Invoke-Install $bin $true }
+    'Install'   { Assert-GameClosed; Invoke-Install $bin; Clear-Downloads }
+    'Update'    { Assert-GameClosed; Invoke-Install $bin; Clear-Downloads }
     'Rollback'  { Assert-GameClosed; Invoke-Rollback $bin }
-    'Uninstall' { Assert-GameClosed; Invoke-Uninstall $bin }
+    'Uninstall' { Assert-GameClosed; Invoke-Uninstall $bin; Clear-Downloads }
 }
