@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.3.4
+
+**Fixes DLSS and frame generation never starting for some players.**
+
+- DLSS, DLAA and frame generation stayed off ("Paused (menu)" while walking around) when the game's own anti-aliasing
+  was set to anything but SMAA 2TX. The mod now switches the game to SMAA 2TX by itself while DLSS or DLAA is on.
+- With **Game AA** picked, frame generation no longer stays paused when the game uses another mode than SMAA 2TX.
+
 ## v2.3.3
 
 **Cleaner first start and setup. The mod itself works the same as v2.3.2.**

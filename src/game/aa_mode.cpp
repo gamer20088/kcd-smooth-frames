@@ -13,7 +13,7 @@ const char* name(int mode) {
     return mode >= 0 && mode < kNativeCount ? kNames[mode] : "unknown";
 }
 
-bool temporal(int mode) { return mode == Smaa1tx || mode == Smaa2tx; }
+bool temporal(int mode) { return mode == Smaa2tx; }
 
 int active() {
     const int* p = sym::ptr<int>(sym::Id::g_AntialiasingModeActive);
@@ -30,6 +30,7 @@ int update(bool dlss_output, int native) {
     int adopted = -1;
     if (seen != -2 && act != seen && act != requested) {
         adopted = act;  // changed by the game itself (its options menu)
+        requested = -1;  // an older request no longer counts: ask again at once
         logf("aa: the game switched anti-aliasing to %s", name(act));
     }
     seen = act;
@@ -37,7 +38,7 @@ int update(bool dlss_output, int native) {
         native = adopted;
     int want = act;
     if (dlss_output)
-        want = temporal(act) ? act : Smaa2tx;
+        want = Smaa2tx;
     else if (native >= 0 && native < kNativeCount)
         want = native;
     const ULONGLONG now = GetTickCount64();

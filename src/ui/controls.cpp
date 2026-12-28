@@ -100,11 +100,14 @@ void set_menu_pause(bool on) {
 
 void on_frame() {
     taa_dlss::Settings& s = taa_dlss::settings();
-    const bool dlss_on = s.mode == taa_dlss::Mode::On && s.output == taa_dlss::Output::Dlss && dlss::status().available;
+    const dlss::Status& d = dlss::status();
+    const bool dlss_on = aa::needs_2tx(s.mode == taa_dlss::Mode::On && s.output == taa_dlss::Output::Dlss,
+                                       d.init_tried, d.available);
     if (dlss_on && g_game_aa < 0)
         g_game_aa = aa::active();  // before anything is changed underneath DLSS
     // Changed in the game's own options: remembered. With DLSS / DLAA on it waits until Game AA is chosen here.
-    const int adopted = aa::update(dlss_on, s.output == taa_dlss::Output::Game ? g_game_aa : -1);
+    // DLSS not available on this system: the game's own choice comes back too.
+    const int adopted = aa::update(dlss_on, dlss_on ? -1 : g_game_aa);
     if (adopted >= 0)
         g_game_aa = adopted;
 }

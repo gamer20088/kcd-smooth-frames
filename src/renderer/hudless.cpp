@@ -651,7 +651,11 @@ void set_menu_suspend(bool on, float coverage, UINT draws) {
 }
 
 static void update_menu_suspend() {
-    const bool scene = taa_dlss::scene_last_frame();
+    // Game AA without SMAA 2TX's resolve: nothing tells whether there was a 3D scene (as for hdr::set_scene below), so
+    // only the interface pauses frame generation. With DLSS selected the engine is being switched to SMAA 2TX.
+    const bool scene = taa_dlss::scene_last_frame() ||
+                       (taa_dlss::settings().output == taa_dlss::Output::Game && aa::active() >= 0 &&
+                        !aa::temporal(aa::active()));
     // With a 3D scene, a menu needs many interface draws AND most of the screen covered: either signal alone
     // misfired in normal play (330-370 draws at 0-2% coverage in busy scenes; 100% coverage at 120-150 draws),
     // pausing frame generation for 5-17 s. Map and loading screens still pause through "no 3D scene".
