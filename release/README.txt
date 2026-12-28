@@ -25,7 +25,8 @@ Install (manual)
 1. Close the game. Open the game folder (Steam: right-click the game > Manage > Browse local files).
 2. Install the frame generation runtime and NVIDIA Streamline 2.14.16 files listed under
    Credits below, as that runtime's own instructions describe.
-3. Copy dinput8.dll into Bin\Win64 (next to KingdomCome.exe).
+3. Copy dinput8.dll and rtx-encore.jsonc into Bin\Win64 (next to KingdomCome.exe). If you
+   already have an rtx-encore.jsonc there, keep yours.
 4. Start the game, restart it once, then press Delete for the menu.
 
 Settings

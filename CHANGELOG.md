@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v2.3.3
+
+**Cleaner first start and setup. The mod itself works the same as v2.3.2.**
 
 - The frame generation runtime's own menu is now hidden from the very first start, not only after the first restart.
 - The setup deletes its downloads (about 470 MB) when it is done, also ones left by older versions.
