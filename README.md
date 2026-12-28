@@ -21,7 +21,7 @@ It changes how the game is drawn, not how it plays, and it doesn't edit the game
 | **DLAA** | The best image. Full resolution, with cleaner and steadier edges than the game's own anti-aliasing. |
 | **Frame generation** | Smoother motion. Adds generated frames between the real ones (2x to 6x, or automatic toward a target FPS). |
 | **HDR** | Brighter sun, sky, fire and reflections on an HDR display, with separate brightness for the world and the menus. |
-| **Extras** | FPS limit, FPS counter, NVIDIA Reflex and texture sharpness. |
+| **Extras** | FPS limit, FPS counter, NVIDIA Reflex, texture sharpness and lighter far shadows. |
 
 Frame generation uses the game's real motion data, keeps the HUD sharp, and pauses by itself on the map, in the
 inventory, in menus and on loading screens.
@@ -70,6 +70,7 @@ powershell -ExecutionPolicy Bypass -File .\Install-KCDSmoothFrames.ps1
 - **Best image:** DLAA.
 - **More FPS:** DLSS, starting with Quality.
 - **Smoother motion:** add frame generation at 2x to either one.
+- **A few more FPS:** try **Lighter far shadows** on the Graphics page. Distant shadows then update less often.
 
 ### Turning on HDR
 
@@ -107,6 +108,8 @@ Turn off RTX HDR, Windows Auto HDR and other HDR mods for this game. Two at once
 - **Luma**: Carmag's Kingdom Come HDR fixes for [Luma Framework](https://github.com/Filoppi/Luma-Framework) (by Filoppi
   and contributors) were a helpful reference for how the game's HDR could work. The HDR in this mod is its own code; none
   of theirs is included.
+- **[CPU Performance Patch](https://github.com/qahtni/kcd1-cpu-performance-patch)** by mrtaxerman (public domain): the
+  method behind "Lighter far shadows".
 - **NVIDIA**: DLSS, DLSS Frame Generation, Reflex and Streamline 2.14.16 (downloaded by the installer from NVIDIA's
   release), under NVIDIA's licenses.
 - [Dear ImGui](https://github.com/ocornut/imgui) (MIT), [MinHook](https://github.com/TsudaKageyu/minhook)

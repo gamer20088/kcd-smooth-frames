@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.4.0
+
+**A little more FPS.**
+
+- New switch: **Delete > Graphics > Lighter far shadows** (off by default). Shadows more than about 27 m away are
+  redrawn less often. In a test in Rattay's castle on an RTX 3080 Ti it gave about 2 to 8% more FPS, depending on the
+  view. The catch: shadows of things moving far away can move in small steps. Based on the public domain
+  [CPU Performance Patch](https://github.com/qahtni/kcd1-cpu-performance-patch) by mrtaxerman.
+- Less processor work in DLSS mode, with the same image.
+
 ## v2.3.4
 
 **Fixes DLSS and frame generation never starting for some players.**

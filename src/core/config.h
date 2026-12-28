@@ -44,6 +44,7 @@ struct Config {
                                         //   Encore keeps sl.dlss_g as its wrapper (6x ceiling); 0 = old pointer swap
     int encore_menu_draws = 0;        // [encore] menu_draws: interface draws per frame that count as a menu (0 = off)
     bool skip_hidden_dlaa = true;     // [performance] skip_hidden_dlaa: no DLSS inference while its image is not shown
+    bool far_shadows = false;         // [performance] far_shadows: far sun shadows redrawn less often (game/far_shadows.h)
     bool stable_menus = true;         // [dlss] stable_menus: pause-menu backgrounds without DLSS shimmer
     bool dlaa_motion_blur = true;     // [dlss] dlaa_motion_blur: keep the game's motion blur under DLAA
     bool encore_fg_enabled = true;    // [encore] fg_enabled: frame generation on (Clarity's switch)

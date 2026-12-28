@@ -49,6 +49,14 @@ struct Input {
     bool screen = false;
 };
 static std::unordered_map<ID3D11ShaderResourceView*, Input> g_inputs;
+// Views in g_inputs that are not screen textures (materials: nearly every input of the scene's thousands of draws),
+// so a draw with nothing to fill costs one compare per input. A colliding view just takes the slow path.
+// Valid only while g_inputs holds its references: cleared together with it.
+static ID3D11ShaderResourceView* g_not_screen[1024];
+static ID3D11ShaderResourceView*& not_screen_slot(ID3D11ShaderResourceView* v) {
+    const uintptr_t p = reinterpret_cast<uintptr_t>(v) >> 4;
+    return g_not_screen[(p ^ (p >> 10)) & 1023];
+}
 // References prevent pointer reuse until Present; a new write removes the exemption.
 static std::vector<ID3D11Resource*> g_full_layout;
 // Water reflection history survives Present and alternates between two textures.
@@ -211,6 +219,7 @@ void on_present() {
         log_consumers();
     g_filled.clear();
     g_inputs.clear();
+    memset(g_not_screen, 0, sizeof(g_not_screen));
     clear_full_layout();
     g_textures.clear();
     const bool had_taa = g_taa_this_frame;
@@ -742,8 +751,10 @@ static void fill_inputs(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* cons
             if (input.screen)
                 srv->GetDesc(&input.desc);
         }
-        if (!input.screen)
+        if (!input.screen) {
+            not_screen_slot(srv) = srv;
             continue;
+        }
         ID3D11Resource* res = input.resource.Get();
         if (std::find(g_full_layout.begin(), g_full_layout.end(), res) != g_full_layout.end())
             continue;
@@ -757,8 +768,6 @@ static void fill_inputs(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* cons
                 ++g_frame.skipped;
             continue;
         }
-        if (!device)
-            ctx->GetDevice(&device);
         const UINT first = vd.Texture2D.MostDetailedMip;
         const UINT levels = vd.Texture2D.MipLevels == UINT(-1) ? td.MipLevels - first : vd.Texture2D.MipLevels;
         for (UINT m = first; m < first + levels && m < td.MipLevels && m < 15; ++m) {
@@ -770,6 +779,8 @@ static void fill_inputs(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* cons
             const UINT sh = bottom ? std::max(1u, layout->height >> m) : UINT(g_status.clamping ? floorf(float(mh) * d.y + bias) : ceilf(float(mh) * d.y + bias));
             if ((sw >= mw && sh >= mh) || !g_filled.insert(key(res, m)).second)
                 continue;
+            if (!device)
+                ctx->GetDevice(&device);
             const float mpx_before = g_frame.clamp_mpx;
             gpu_timing::fill_begin(ctx);
             const bool filled = fill(ctx, device, res, td, vd.Format, m, mw, mh, sw, sh, draw, bottom, shared);
@@ -803,24 +814,35 @@ void before_draw(ID3D11DeviceContext* ctx, DrawFn draw, uint32_t vs_slots, uint3
     if (!on() || !g_armed || !g_status.active)
         return;
     g_consumer = {consumer, false};
-    ID3D11ShaderResourceView* srvs[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT] = {};
     constexpr UINT kSlots = 32;  // the engine binds far fewer
-    const UINT nv = resource_slots::count(vs_slots), np = resource_slots::count(ps_slots);
-    if (nv) ctx->VSGetShaderResources(0, nv, srvs);
-    if (np) ctx->PSGetShaderResources(0, np, srvs + kSlots);
-    // Release unused bindings before filtering; never mutate the actual context.
-    for (UINT i = 0; i < kSlots; ++i) {
-        if (!(vs_slots & (uint32_t(1) << i)) && srvs[i]) {
-            srvs[i]->Release(); srvs[i] = nullptr;
+    ID3D11ShaderResourceView* bound[kSlots];
+    ID3D11ShaderResourceView* inputs[2 * kSlots];  // declared by the shader and possibly a screen texture
+    UINT n = 0;
+    // Every reference taken here is released: at once for inputs that need nothing, after the fills for the rest.
+    const auto keep = [&](UINT count, uint32_t slots) {
+        for (UINT i = 0; i < count; ++i) {
+            ID3D11ShaderResourceView* v = bound[i];
+            if (!v)
+                continue;
+            if ((slots >> i & 1) && not_screen_slot(v) != v)
+                inputs[n++] = v;
+            else
+                v->Release();
         }
-        if (!(ps_slots & (uint32_t(1) << i)) && srvs[i + kSlots]) {
-            srvs[i + kSlots]->Release(); srvs[i + kSlots] = nullptr;
-        }
+    };
+    if (const UINT nv = resource_slots::count(vs_slots)) {
+        ctx->VSGetShaderResources(0, nv, bound);
+        keep(nv, vs_slots);
     }
-    fill_inputs(ctx, srvs, 2 * kSlots, draw);
-    for (UINT i = 0; i < 2 * kSlots; ++i)
-        if (srvs[i])
-            srvs[i]->Release();
+    if (const UINT np = resource_slots::count(ps_slots)) {
+        ctx->PSGetShaderResources(0, np, bound);
+        keep(np, ps_slots);
+    }
+    if (!n)
+        return;
+    fill_inputs(ctx, inputs, n, draw);
+    for (UINT i = 0; i < n; ++i)
+        inputs[i]->Release();
 }
 
 void before_dispatch(ID3D11DeviceContext* ctx, DrawFn draw, uint32_t cs_slots, uint32_t consumer) {

@@ -36,6 +36,7 @@
 #include "core/state.h"
 #include "game/aa_mode.h"
 #include "game/cvars.h"
+#include "game/far_shadows.h"
 #include "game/renderer.h"
 #include "game/symbols.h"
 #include "hooks/d3d11_hooks.h"
@@ -1080,6 +1081,12 @@ static void page_graphics() {
                                 "warping one into the other. A very fast turn at a low frame rate can count as a cut.");
         if (toggle_setting("##cut", &config().cut_guard))
             s.cut_guard = config().cut_guard;
+        if (far_shadows::available()) {
+            row("Lighter far shadows", "A few percent more FPS: shadows more than about 27 m away are redrawn less "
+                                       "often. Those shadows can move in small steps. Applies at once.");
+            if (toggle_setting("##far_shadows", &config().far_shadows))
+                far_shadows::set_on(config().far_shadows);
+        }
         rows_end();
     }
 }

@@ -17,6 +17,9 @@ Committed here and built into dinput8.dll as resources (the menu's fonts; detail
 | Cinzel (Bold, Latin subset) | SIL Open Font License 1.1 (`third_party/fonts/OFL-Cinzel.txt`) | https://github.com/NDISCOVER/Cinzel |
 | EB Garamond (Medium, Bold, Latin subset) | SIL Open Font License 1.1 (`third_party/fonts/OFL-EBGaramond.txt`) | https://github.com/octaviopardo/EBGaramond12 |
 
+"Lighter far shadows" (`src/game/far_shadows.cpp`) follows the method and byte patterns of the
+[CPU Performance Patch](https://github.com/qahtni/kcd1-cpu-performance-patch) by mrtaxerman (public domain, The Unlicense).
+
 Downloaded by the installer at install time, never included in this repository or its releases (official sources,
 SHA-256 pinned in `installer/setup.cpp` and `tools/Install-KCDSmoothFrames.ps1`):
 

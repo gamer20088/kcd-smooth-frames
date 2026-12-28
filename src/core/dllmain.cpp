@@ -22,6 +22,7 @@
 #include "encore/encore_config.h"
 #include "encore/encore_uir.h"
 #include "renderer/frame_limiter.h"
+#include "game/far_shadows.h"
 #include "game/symbols.h"
 #include "game/renderer.h"
 #include "renderer/canary.h"
@@ -151,6 +152,8 @@ static DWORD WINAPI init_thread(LPVOID) {
     sym::resolve_all();
     g_state.game_base = sym::status().module_base;
     g_state.game_timestamp = sym::status().module_timestamp;
+    far_shadows::set_on(config().far_shadows);
+    far_shadows::install(reinterpret_cast<uint8_t*>(GetModuleHandleW(L"WHGame.dll")));
 
     // Experimental: only if Encore 2.5.0 is the exact analysed build; otherwise nothing below changes.
     encore_uir::set_menu_detection(config().encore_menu_detection);

@@ -75,6 +75,7 @@ void config_load(const std::wstring& path) {
     };
     g_config.skip_hidden_dlaa = geti(L"performance", L"skip_hidden_dlaa", g_config.skip_hidden_dlaa) != 0;
     g_config.stable_menus = geti(L"dlss", L"stable_menus", g_config.stable_menus) != 0;
+    g_config.far_shadows = geti(L"performance", L"far_shadows", g_config.far_shadows) != 0;
     g_config.dlaa_motion_blur = geti(L"dlss", L"dlaa_motion_blur", g_config.dlaa_motion_blur) != 0;
     g_config.encore_fg_enabled = geti(L"encore", L"fg_enabled", g_config.encore_fg_enabled) != 0;
     g_config.replace_encore_menu = geti(L"ui", L"replace_encore_menu", g_config.replace_encore_menu) != 0;
@@ -151,6 +152,7 @@ void config_save() {
     };
     puti(L"performance", L"skip_hidden_dlaa", g_config.skip_hidden_dlaa);
     puti(L"dlss", L"stable_menus", g_config.stable_menus);
+    puti(L"performance", L"far_shadows", g_config.far_shadows);
     puti(L"dlss", L"dlaa_motion_blur", g_config.dlaa_motion_blur);
     puti(L"encore", L"fg_enabled", g_config.encore_fg_enabled);
     puti(L"ui", L"replace_encore_menu", g_config.replace_encore_menu);
