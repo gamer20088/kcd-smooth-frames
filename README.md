@@ -104,6 +104,9 @@ Turn off RTX HDR, Windows Auto HDR and other HDR mods for this game. Two at once
   license, see [LICENSE](LICENSE).
 - **[RTX Encore](https://github.com/SilyNoMeta/rtx-encore) 2.5.0** by SilyNoMeta: the frame generation runtime this mod
   drives. Not included; the installer downloads it from its official release.
+- **Luma**: Carmag's Kingdom Come HDR fixes for [Luma Framework](https://github.com/Filoppi/Luma-Framework) (by Filoppi
+  and contributors) were a helpful reference for how the game's HDR could work. The HDR in this mod is its own code; none
+  of theirs is included.
 - **NVIDIA**: DLSS, DLSS Frame Generation, Reflex and Streamline 2.14.16 (downloaded by the installer from NVIDIA's
   release), under NVIDIA's licenses.
 - [Dear ImGui](https://github.com/ocornut/imgui) (MIT), [MinHook](https://github.com/TsudaKageyu/minhook)
