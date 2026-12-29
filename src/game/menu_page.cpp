@@ -13,14 +13,19 @@ namespace {
 
 // WHGame.dll 1.9.8: CSystem's vtable, its two XML loaders (both 40 bytes of code) and gEnv->pCryPak.
 constexpr uint32_t kSystemVtable = 0x268A6A8, kFromBuffer = 0xEA3D70, kFromFile = 0xEA3D98, kPak = 0x29D1710;
-// What SetDisable leaves bright in the row: its value and, until the row is left, its arrows. The menu's script only ever
-// sets the value's colour, so its opacity stays. The row is made anew each time the page opens.
+// SetDisable greys only the row's name, and a disabled row is still highlighted: a white stroke behind it, a near-black
+// name, a golden value. So the stroke and arrows are hidden, the value is dimmed to the name's grey, and the row gets a
+// type the menu's script does not know: it recolours and changes rows by type, so this one keeps its look under the mouse.
+// The script never sets opacity. The row is made anew each time the page opens.
 struct Dim {
-    const char *name, *path, *value;
+    const char *name, *path, *type, *value;
 };
-constexpr Dim kDim[] = {{"ksf_aa_value", "_root.Container0.SW_AA.tfValue._alpha", "35"},
-                        {"ksf_aa_left", "_root.Container0.SW_AA.arrowLeft._alpha", "0"},
-                        {"ksf_aa_right", "_root.Container0.SW_AA.arrowRight._alpha", "0"}};
+constexpr Dim kDim[] = {{"ksf_aa_type", "_root.Container0.SW_AA.type", "string", "Locked"},
+                        {"ksf_aa_stroke", "_root.Container0.SW_AA.bg._alpha", "int", "0"},
+                        {"ksf_aa_left", "_root.Container0.SW_AA.arrowLeft._alpha", "int", "0"},
+                        {"ksf_aa_right", "_root.Container0.SW_AA.arrowRight._alpha", "int", "0"},
+                        {"ksf_aa_colour", "_root.Container0.SW_AA.tfValue.textColor", "int", "16777215"},
+                        {"ksf_aa_value", "_root.Container0.SW_AA.tfValue._alpha", "int", "55"}};
 constexpr int kFromBufferSlot = 111, kFromFileSlot = 112;
 constexpr int kOpen = 37, kRead = 40, kSize = 47, kClose = 56;  // ICryPak: FOpen, FRead (bytes), FGetSize, FClose
 constexpr uint8_t kFromBufferCode[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0x89, 0xB0, 0x08, 0x00, 0x00, 0x48,
@@ -80,7 +85,7 @@ void** __fastcall from_file(void* system, void** result, const char* file, bool 
         g_can_dim = r && *r;
         if (g_can_dim)
             return r;
-        logf("game menu: main menu not as expected; the anti-aliasing row's value stays bright");
+        logf("game menu: main menu not as expected; only the anti-aliasing row's name is greyed");
     } else if (is_file(file, kPage)) {
         std::string text = patch(read_page(file), g_can_dim);
         if (text.empty()) {
@@ -118,7 +123,7 @@ std::string patch_element(std::string_view xml) {
     std::string out(xml.substr(0, functions));
     out += "<variables>";
     for (const Dim& d : kDim)
-        out += std::string("<variable name=\"") + d.name + "\" varname=\"" + d.path + "\" type=\"int\" />";
+        out += std::string("<variable name=\"") + d.name + "\" varname=\"" + d.path + "\" type=\"" + d.type + "\" />";
     out += "</variables>\r\n";
     return out += xml.substr(functions);
 }
@@ -135,6 +140,13 @@ std::string patch(std::string_view page, bool dim) {
     const std::string last = node_before(page, back);
     const size_t last_node = page.rfind("<Node ", back);
     if (last.empty() || page.substr(last_node, back - last_node).find("MainMenu:AddButton\"") == page.npos)
+        return {};
+    // The page fills in the row's value after that, and again on Reset, which also colours it: look again then.
+    size_t fill = page.find("MainMenu:SetChoice\"");
+    while (fill != page.npos && page.substr(fill, page.find("</Node>", fill) - fill).find("id=\"SW_AA\"") == page.npos)
+        fill = page.find("MainMenu:SetChoice\"", fill + 1);
+    const std::string filled = fill == page.npos ? std::string() : node_before(page, fill);
+    if (filled.empty())
         return {};
     // Called only to disable: the page makes its rows anew each time it opens, and "enable" would also reset the colour
     // of the row's text, which is unreadable while the row is selected (it is, when the page opens).
@@ -154,12 +166,13 @@ std::string patch(std::string_view page, bool dim) {
                    "<Inputs uiVariables_Variable=\"MainMenu:" + d.name + "\" instanceID=\"-1\" Value=\"" + d.value +
                    "\" />\r\n</Node>\r\n";
     out += page.substr(nodes, edges - nodes);
-    out += "<Edge nodeIn=\"98401\" nodeOut=\"" + last + "\" portIn=\"Get\" portOut=\"OnCall\" enabled=\"1\" />\r\n"
-           "<Edge nodeIn=\"98403\" nodeOut=\"98401\" portIn=\"A\" portOut=\"CurValue\" enabled=\"1\" />\r\n"
+    for (const std::string& from : {last, filled})
+        out += "<Edge nodeIn=\"98401\" nodeOut=\"" + from + "\" portIn=\"Get\" portOut=\"OnCall\" enabled=\"1\" />\r\n";
+    out += "<Edge nodeIn=\"98403\" nodeOut=\"98401\" portIn=\"A\" portOut=\"CurValue\" enabled=\"1\" />\r\n"
            "<Edge nodeIn=\"98402\" nodeOut=\"98403\" portIn=\"Call\" portOut=\"true\" enabled=\"1\" />\r\n";
-    while (id-- > 98404)
+    while (id-- > 98404)  // after SetDisable, which picks the name's colour
         out += "<Edge nodeIn=\"" + std::to_string(id) +
-               "\" nodeOut=\"98403\" portIn=\"Set\" portOut=\"true\" enabled=\"1\" />\r\n";
+               "\" nodeOut=\"98402\" portIn=\"Set\" portOut=\"OnCall\" enabled=\"1\" />\r\n";
     out += page.substr(edges);
     return out;
 }

@@ -51,9 +51,11 @@ int main(int argc, char** argv) {
     for (const Dim& d : kDim)
         CHECK(e.find(std::string("name=\"") + d.name + "\"") != e.npos && p.find(std::string("\"MainMenu:") + d.name + "\"") != p.npos &&
               plain.find(d.name) == plain.npos, d.name);
-    CHECK(p.find("nodeIn=\"98404\" nodeOut=\"98403\" portIn=\"Set\" portOut=\"true\"") != p.npos &&
-          p.find("nodeIn=\"98406\" nodeOut=\"98403\" portIn=\"Set\"") != p.npos && p.find("nodeIn=\"98407\"") == p.npos,
-          "dimmed only while the row is disabled");
+    CHECK(p.find("nodeIn=\"98404\" nodeOut=\"98402\" portIn=\"Set\" portOut=\"OnCall\"") != p.npos &&
+          p.find("nodeIn=\"98409\" nodeOut=\"98402\" portIn=\"Set\"") != p.npos && p.find("nodeIn=\"98410\"") == p.npos,
+          "dimmed only once the row is disabled");
+    CHECK(p.find("nodeIn=\"98401\" nodeOut=\"146\" portIn=\"Get\"") != p.npos &&
+          p.find("nodeIn=\"98401\" nodeOut=\"819\" portIn=\"Get\"") != p.npos, "looked at when the page is built and when its value is filled in");
     CHECK(!plain.empty() && plain.find("98404") == plain.npos, "without the variables: the name is still greyed");
     CHECK(page.size() > 10000 && !p.empty(), "the game's page is accepted");
     CHECK(without(without(p, "<Node Id=\"98401\"", "</Nodes>"), "<Edge nodeIn=\"98401\"", "</Edges>") == page,
