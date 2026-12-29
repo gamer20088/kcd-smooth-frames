@@ -20,6 +20,7 @@
 #include "hooks/d3d11_hooks.h"
 #include "renderer/hdr.h"
 #include "renderer/taa_dlss.h"
+#include "ui/capture_key.h"
 
 namespace kc::hudless {
 
@@ -385,7 +386,7 @@ void on_set_rt0(ID3D11RenderTargetView* rtv) {
     }
 }
 
-// Diagnostics: one frame of draws into the final image, with blend state (automatic once, and on F10).
+// Diagnostics: one frame of draws into the final image, with blend state (on Ctrl+Shift+F10).
 static int g_trace_frames;
 static int g_trace_lines;
 static void trace_draw(ID3D11DeviceContext* ctx, bool fullscreen_tri, UINT count, char kind) {
@@ -549,7 +550,7 @@ void replay_end(ID3D11DeviceContext* ctx) {
     release_saved();
 }
 
-// ---- Diagnostics: F10 dumps final, HUD-less and the UI layer (color, alpha) as BMPs next to the DLL ----------------
+// ---- Diagnostics: Ctrl+Shift+F10 dumps final, HUD-less and the UI layer (color, alpha) as BMPs next to the DLL ----------------
 static bool g_dump_pending;
 
 static void write_bmp(const std::wstring& path, const uint8_t* rgba, UINT pitch, UINT w, UINT h, int channel,
@@ -784,8 +785,8 @@ void on_end_frame() {
     rel(g_shared_hud_srv);
     if (g_trace_frames && --g_trace_frames == 0)
         logf("hudless trace: end (%d draws into the final image)", g_trace_lines);
-    // F10: trace the next frame's draws into the final image and dump the layers (diagnostics).
-    const bool f10 = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
+    // Ctrl+Shift+F10: trace the next frame's draws into the final image and dump the layers (diagnostics).
+    const bool f10 = capture_keys_down();
     static bool f10_was;
     if (f10 && !f10_was) {
         g_trace_frames = 1;

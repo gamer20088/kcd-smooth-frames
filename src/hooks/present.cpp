@@ -238,13 +238,17 @@ static const uint8_t kPresentFastPrologue[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x5
                                                0x8B, 0xF9, 0x8A, 0xDA, 0x48, 0x8B, 0x89, 0x98, 0x47, 0x02, 0x00};
 
 static uintptr_t __fastcall hk_present_fast(void* self, uintptr_t a) {
-    if (!t_in_engine_present) {  // never inside RT_EndFrame, which draws the overlay itself
-        overlay::begin_frame();
-        if (auto* sc = *reinterpret_cast<IDXGISwapChain**>(static_cast<char*>(self) + kSwapChainOffset);
-            sc && !hdr::active())
-            overlay::on_present(sc);  // into the back buffer the game is about to present
-    }
-    return o_present_fast(self, a);
+    if (t_in_engine_present)  // RT_EndFrame already draws the overlay and limits this frame.
+        return o_present_fast(self, a);
+    overlay::begin_frame();
+    if (auto* sc = *reinterpret_cast<IDXGISwapChain**>(static_cast<char*>(self) + kSwapChainOffset);
+        sc && !hdr::active())
+        overlay::on_present(sc);
+    const auto fg = encore_uir::fg_stats();
+    frame_limiter::before_present(fg.active && !fg.suspended ? fg.generated_per_frame + 1 : 1, false);
+    const auto result = o_present_fast(self, a);
+    frame_limiter::after_present();
+    return result;
 }
 
 static void install_present_fast_hook(void* end_frame) {

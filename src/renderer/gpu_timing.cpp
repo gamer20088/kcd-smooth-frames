@@ -85,16 +85,47 @@ bool collect(Frame& f) {
     return true;
 }
 
+void reset() {
+    const auto drop = [](ID3D11Query* q) { if (q) q->Release(); };
+    for (Frame& f : g_frames) {
+        if (f.open)
+            g_ctx->End(f.disjoint);
+        drop(f.disjoint);
+        drop(f.start);
+        drop(f.taa_begin);
+        drop(f.taa_end);
+        drop(f.end);
+        for (auto* q : f.fills)
+            drop(q);
+        f = {};
+    }
+    if (g_ctx)
+        g_ctx->Release();
+    g_ctx = nullptr;
+    g_cur = -1;
+    g_stats = {};
+    g_qpc_last = {};
+}
+
 }  // namespace
 
-void set_enabled(bool on) { g_enabled = on; }
+void set_enabled(bool on) {
+    if (!on && g_ctx)
+        reset();
+    g_enabled = on;
+}
 bool enabled() { return g_enabled; }
 const Stats& stats() { return g_stats; }
 
 void mark(ID3D11DeviceContext* ctx, Point p) {
     if (!g_enabled || !ctx)
         return;
-    if (!g_ctx) {
+    if (ctx != g_ctx) {
+        // Only an immediate-context frame start can replace the timer's device.
+        if (p != Point::TaaBegin || ctx->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
+            return;
+        if (g_ctx)
+            reset();
         g_ctx = ctx;
         g_ctx->AddRef();
         ID3D11Device* dev = nullptr;
@@ -106,10 +137,10 @@ void mark(ID3D11DeviceContext* ctx, Point p) {
         QueryPerformanceFrequency(&g_qpc_freq);
         logf("gpu_timing: %s", ok ? "timestamp queries ready" : "query creation failed, off");
         if (!ok)
-            g_enabled = false;
+            set_enabled(false);  // release any queries created before the failure
         return;
     }
-    if (g_cur < 0 || !g_frames[g_cur].open || ctx != g_ctx)
+    if (g_cur < 0 || !g_frames[g_cur].open)
         return;
     Frame& f = g_frames[g_cur];
     if (p == Point::TaaBegin) {

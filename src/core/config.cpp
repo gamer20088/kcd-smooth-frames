@@ -1,7 +1,10 @@
 #include "core/config.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <cwchar>
+#include <cwctype>
 #include <cstdlib>
 #include <string>
 
@@ -28,29 +31,36 @@ void config_load(const std::wstring& path) {
     g_config.dlss_quality = std::clamp(static_cast<int>(
         GetPrivateProfileIntW(L"dlss", L"quality", old_output == UINT(-1) ? 1 : 0, f)), 0, 4);
     g_config.toggle_key = GetPrivateProfileIntW(L"ui", L"toggle_key", VK_DELETE, f);
+    // The menu needs a usable key even if its INI line was only partly written.
+    if (!g_config.toggle_key || g_config.toggle_key > 0xfe)
+        g_config.toggle_key = VK_DELETE;
     g_config.show_on_start = GetPrivateProfileIntW(L"ui", L"show_on_start", 0, f) != 0;
     g_config.show_fps = GetPrivateProfileIntW(L"ui", L"show_fps", 0, f) != 0;
     g_config.start_hint = GetPrivateProfileIntW(L"ui", L"start_hint", g_config.start_hint, f) != 0;
     g_config.mip_bias = GetPrivateProfileIntW(L"dlss", L"mip_bias", 1, f) != 0;
-    wchar_t bias[32]{};
-    GetPrivateProfileStringW(L"dlss", L"mip_bias_offset", L"0", bias, 32, f);
-    const float offset = std::wcstof(bias, nullptr);
-    g_config.mip_bias_offset = std::isfinite(offset) ? std::clamp(offset, -1.5f, 1.5f) : 0.0f;
-    wchar_t sky[32]{};
-    GetPrivateProfileStringW(L"dlss", L"sky_depth", L"0.0001", sky, 32, f);
-    const float sky_depth = std::wcstof(sky, nullptr);
-    g_config.sky_depth = std::isfinite(sky_depth) ? std::clamp(sky_depth, 0.0f, 0.01f) : 1e-4f;
-    wchar_t sky_bias[32]{};  // experiment, read only (not written back)
-    GetPrivateProfileStringW(L"dlss", L"sky_bias", L"0", sky_bias, 32, f);
-    const float sb = std::wcstof(sky_bias, nullptr);
-    g_config.sky_bias = std::isfinite(sb) ? std::clamp(sb, 0.0f, 1.0f) : 0.0f;
+    // wcstof accepts a numeric prefix and returns zero for empty input. A damaged key must not
+    // silently select the old sky depth or select the smallest edge band.
+    const auto dlss_float = [&](const wchar_t* key, float fallback, float lo, float hi) {
+        wchar_t value[64];
+        const DWORD n = GetPrivateProfileStringW(L"dlss", key, L"", value, _countof(value), f);
+        if (!n || n == _countof(value) - 1)
+            return fallback;
+        wchar_t* end = nullptr;
+        errno = 0;
+        const float v = std::wcstof(value, &end);
+        if (end == value || errno == ERANGE || !std::isfinite(v))
+            return fallback;
+        while (std::iswspace(*end))
+            ++end;
+        return !*end || *end == L';' || *end == L'#' ? std::clamp(v, lo, hi) : fallback;
+    };
+    g_config.mip_bias_offset = dlss_float(L"mip_bias_offset", 0, -1.5f, 1.5f);
+    g_config.sky_depth = dlss_float(L"sky_depth", 1e-4f, 0, 0.01f);
+    g_config.sky_bias = dlss_float(L"sky_bias", 0, 0, 1);
     g_config.coarse_shadow_noise = GetPrivateProfileIntW(L"dlss", L"coarse_shadow_noise", 1, f) != 0;
     g_config.temporal_shadow_noise = GetPrivateProfileIntW(L"dlss", L"temporal_shadow_noise", 1, f) != 0;
     g_config.edge_clamp = GetPrivateProfileIntW(L"dlss", L"edge_clamp", 1, f) != 0;
-    wchar_t band[32]{};  // experiment, read only (not written back): add the key to try it
-    GetPrivateProfileStringW(L"dlss", L"clamp_band", L"1.0", band, 32, f);
-    const float clamp_band = std::wcstof(band, nullptr);
-    g_config.clamp_band = std::isfinite(clamp_band) ? std::clamp(clamp_band, 0.02f, 1.0f) : 1.0f;
+    g_config.clamp_band = dlss_float(L"clamp_band", 1, 0.02f, 1);
     wchar_t dump[512]{};  // diagnostic, read only (not written back)
     GetPrivateProfileStringW(L"dlss", L"dump_shaders", L"", dump, 512, f);
     g_config.dump_shaders = dump;
@@ -84,7 +94,9 @@ void config_load(const std::wstring& path) {
     g_config.smooth_water = geti(L"game_fixes", L"smooth_water", g_config.smooth_water) != 0;
     g_config.encore_fg_enabled = geti(L"encore", L"fg_enabled", g_config.encore_fg_enabled) != 0;
     g_config.replace_encore_menu = geti(L"ui", L"replace_encore_menu", g_config.replace_encore_menu) != 0;
-    g_config.fg_toggle_key = static_cast<UINT>(std::clamp(geti(L"ui", L"fg_toggle_key", 0), 0, 255));
+    g_config.fg_toggle_key = GetPrivateProfileIntW(L"ui", L"fg_toggle_key", 0, f);
+    if (g_config.fg_toggle_key > 0xfe)
+        g_config.fg_toggle_key = 0;
     g_config.fps_corner = std::clamp(geti(L"ui", L"fps_corner", 0), 0, 3);
     g_config.hdr_enabled = geti(L"hdr", L"enabled", g_config.hdr_enabled) != 0;
     g_config.hdr_output = geti(L"hdr", L"output", g_config.hdr_output) != 0;

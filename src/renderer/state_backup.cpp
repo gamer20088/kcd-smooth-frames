@@ -43,6 +43,9 @@ StateBackup::StateBackup(ID3D11DeviceContext* ctx) : ctx_(ctx) {
     ctx->GSGetShader(&gs_, nullptr, nullptr);
     ctx->HSGetShader(&hs_, nullptr, nullptr);
     ctx->DSGetShader(&ds_, nullptr, nullptr);
+    ctx->GSGetShaderResources(0, kSrv, gs_srv_);
+    ctx->HSGetShaderResources(0, kSrv, hs_srv_);
+    ctx->DSGetShaderResources(0, kSrv, ds_srv_);
 
     ctx->IAGetInputLayout(&layout_);
     ctx->IAGetPrimitiveTopology(&topology_);
@@ -50,6 +53,7 @@ StateBackup::StateBackup(ID3D11DeviceContext* ctx) : ctx_(ctx) {
     ctx->IAGetIndexBuffer(&ib_, &ib_format_, &ib_offset_);
 
     ctx->OMGetRenderTargets(kRt, rtv_, &dsv_);
+    ctx->OMGetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, 0, uav_slots_, om_uav_);
     ctx->OMGetBlendState(&blend_, blend_factor_, &sample_mask_);
     ctx->OMGetDepthStencilState(&depth_, &stencil_ref_);
     ctx->RSGetState(&raster_);
@@ -83,13 +87,32 @@ StateBackup::~StateBackup() {
     c->GSSetShader(gs_, nullptr, 0);
     c->HSSetShader(hs_, nullptr, 0);
     c->DSSetShader(ds_, nullptr, 0);
+    // These stages only lose bindings through hazards. Skip empty tails.
+    auto restore_reads = [c](auto set, ID3D11ShaderResourceView** views) {
+        UINT n = kSrv;
+        while (n && !views[n - 1]) --n;
+        if (n) (c->*set)(0, n, views);
+        release(views, n);
+    };
+    restore_reads(&ID3D11DeviceContext::GSSetShaderResources, gs_srv_);
+    restore_reads(&ID3D11DeviceContext::HSSetShaderResources, hs_srv_);
+    restore_reads(&ID3D11DeviceContext::DSSetShaderResources, ds_srv_);
 
     c->IASetInputLayout(layout_);
     c->IASetPrimitiveTopology(topology_);
     c->IASetVertexBuffers(0, kVb, vb_, vb_stride_, vb_offset_);
     c->IASetIndexBuffer(ib_, ib_format_, ib_offset_);
 
-    c->OMSetRenderTargets(kRt, rtv_, dsv_);
+    // Pixel UAVs share slots with the render targets. Preserve holes and hidden append counters.
+    UINT end = uav_slots_;
+    while (end && !om_uav_[end - 1]) --end;
+    UINT rt = kRt;
+    while (rt && !rtv_[rt - 1]) --rt;
+    if (end > rt) {
+        c->OMSetRenderTargetsAndUnorderedAccessViews(rt, rtv_, dsv_, rt, end - rt, om_uav_ + rt, keep_counts);
+    } else {
+        c->OMSetRenderTargets(kRt, rtv_, dsv_);
+    }
     c->OMSetBlendState(blend_, blend_factor_, sample_mask_);
     c->OMSetDepthStencilState(depth_, stencil_ref_);
     c->RSSetState(raster_);
@@ -104,6 +127,7 @@ StateBackup::~StateBackup() {
         release(s->samp, kSamp);
     }
     release(cs_uav_, uav_slots_);
+    release(om_uav_, uav_slots_);
     release(gs_);
     release(hs_);
     release(ds_);

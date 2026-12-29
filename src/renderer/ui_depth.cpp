@@ -7,6 +7,7 @@
 #include <d3dcompiler.h>
 #include <map>
 #include <mutex>
+#include <string_view>
 #include <wrl/client.h>
 
 namespace kc::ui_depth {
@@ -15,6 +16,7 @@ namespace {
 std::mutex g_mutex;
 // Lifetime-bounded by the few matching UI variants; no D3D releases under DLL detach's loader lock.
 auto &g_ui = *new std::map<ID3D11PixelShader *, ComPtr<ID3D11PixelShader>>;
+std::atomic_uint g_ui_version{1};
 std::atomic_uint64_t g_eligible{0}, g_corrected{0};
 UINT g_rw = 0, g_rh = 0, g_w = 0, g_h = 0;
 uint64_t g_serial = 0, g_done = 0;
@@ -181,57 +183,18 @@ void draw_state(ID3D11DeviceContext *ctx, ID3D11PixelShader *ps) {
 } // namespace
 
 void on_create_ps(const void *code, SIZE_T size, ID3D11PixelShader *shader) {
-    // Match the existing screen-size classifier's cheap bytecode prefilter.
-    // Ordinary scene shaders do not need a second D3DReflect call for this fix.
-    auto contains = [&](const char *name) {
-        const SIZE_T length = strlen(name);
-        const auto *bytes = static_cast<const char *>(code);
-        for (SIZE_T i = 0; i + length <= size; ++i)
-            if (bytes[i] == name[0] && memcmp(bytes + i, name, length) == 0)
-                return true;
-        return false;
-    };
-    if (!shader || !code || !contains("PER_BATCH") ||
-        !contains("cBitmapColorTransform") || !contains("cPremultiplyAlpha"))
+    // Every Scaleform shader carries this constant's name, and no other engine shader does. All of them take part:
+    // solid colours, textures, two textures, gradients, video. A menu is one stack of draws tested against the same
+    // depth, and the mask shapes and the draws they cut out must share one stencil. A draw left behind paints over
+    // the character, like the map that stays loaded under the inventory did.
+    if (!shader || !code)
         return;
-    ComPtr<ID3D11ShaderReflection> reflection;
-    if (FAILED(D3DReflect(code, size, IID_PPV_ARGS(&reflection))))
-        return;
-    D3D11_SHADER_DESC desc{};
-    if (FAILED(reflection->GetDesc(&desc)) ||
-        (desc.BoundResources != 1 && desc.BoundResources != 3))
-        return;
-    bool batch = false, texture = false, sampler = false;
-    for (UINT i = 0; i < desc.BoundResources; ++i) {
-        D3D11_SHADER_INPUT_BIND_DESC binding{};
-        if (FAILED(reflection->GetResourceBindingDesc(i, &binding)) ||
-            binding.BindPoint != 0 || binding.BindCount != 1)
-            return;
-        if (binding.Type == D3D_SIT_CBUFFER && !strcmp(binding.Name, "PER_BATCH"))
-            batch = true;
-        else if (binding.Type == D3D_SIT_TEXTURE && !strcmp(binding.Name, "texMap0") &&
-                 binding.Dimension == D3D_SRV_DIMENSION_TEXTURE2D)
-            texture = true;
-        else if (binding.Type == D3D_SIT_SAMPLER)
-            sampler = true;
-        else
-            return;
-    }
-    // Scaleform paints the menu with solid-colour AND bitmap passes. All must
-    // depth-test against the same aligned silhouette; restoring the engine DSV
-    // after each draw makes matching only the first, solid pass insufficient.
-    if (!batch || texture != sampler || (desc.BoundResources == 3 && !texture))
-        return;
-    auto *buffer = reflection->GetConstantBufferByName("PER_BATCH");
-    D3D11_SHADER_VARIABLE_DESC colour{}, premultiply{};
-    if (FAILED(buffer->GetVariableByName("cBitmapColorTransform")->GetDesc(&colour)) ||
-        FAILED(buffer->GetVariableByName("cPremultiplyAlpha")->GetDesc(&premultiply)) ||
-        colour.StartOffset != 0 || premultiply.StartOffset != 32 || !(colour.uFlags & D3D_SVF_USED) ||
-        !(premultiply.uFlags & D3D_SVF_USED))
+    constexpr std::string_view name = "cBitmapColorTransform";
+    if (std::string_view(static_cast<const char *>(code), size).find(name) == std::string_view::npos)
         return;
     std::lock_guard lock(g_mutex);
     g_ui.emplace(shader, shader);
-    logf("ui_depth3: Scaleform %s PS identified %p", texture ? "bitmap" : "solid-colour", shader);
+    ++g_ui_version;
 }
 
 void after_taa(UINT rw, UINT rh, UINT w, UINT h) {
@@ -262,11 +225,19 @@ void before_draw(ID3D11DeviceContext *ctx, ID3D11PixelShader *shader, DrawState 
         !g_serial || !g_rw || !g_rh || g_rw >= g_w || g_rh >= g_h ||
         GetTickCount64() - g_time > 500)
         return;
-    {
+    // Runs for every draw of the frame: look a shader up only when it changes. A UI shader cannot be replaced by
+    // another at the same address (g_ui holds it); a new one at a scene shader's old address changes the version.
+    static ID3D11PixelShader *last = nullptr;
+    static unsigned last_version = 0;
+    static bool last_ui = false;
+    if (const unsigned version = g_ui_version.load(); shader != last || version != last_version) {
         std::lock_guard lock(g_mutex);
-        if (!g_ui.count(shader))
-            return;
+        last_ui = g_ui.count(shader) != 0;
+        last = shader;
+        last_version = version;
     }
+    if (!last_ui)
+        return;
     ComPtr<ID3D11DepthStencilState> ds;
     UINT ref = 0;
     ctx->OMGetDepthStencilState(&ds, &ref);
@@ -274,7 +245,7 @@ void before_draw(ID3D11DeviceContext *ctx, ID3D11PixelShader *shader, DrawState 
         return;
     D3D11_DEPTH_STENCIL_DESC dd{};
     ds->GetDesc(&dd);
-    if (!dd.DepthEnable || dd.DepthFunc != D3D11_COMPARISON_GREATER_EQUAL || dd.StencilEnable ||
+    if (!dd.DepthEnable || dd.DepthFunc != D3D11_COMPARISON_GREATER_EQUAL ||
         dd.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO)
         return;
     ID3D11RenderTargetView *raw[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};

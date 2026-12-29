@@ -821,7 +821,8 @@ static NVSDK_NGX_Result __cdecl hk_ngx_eval(ID3D12GraphicsCommandList* list, con
             const int key = (hud ? 1 : 0) | (ui ? 2 : 0) | (ui_alpha ? 1024 : 0) | ((uir & 0xFF) << 2) |
                             static_cast<int>((frames & 0xF) << 12) | static_cast<int>((frames_max & 0xF) << 16);
             ++n;
-            if (key != last || n % 3600 == 0) {
+            // One early sample to check intro pacing against evaluation #1 before the first scene.
+            if (key != last || n == 121 || n % 3600 == 0) {
                 logf("ngx probe: DLSS-G evaluate #%llu: HUDLess %s, UI %s, UIAlpha %s, UserInterfaceRecompositionEnabled %d, "
                      "MultiFrameCount %u (max %u)", n, hud ? "set" : "none", ui ? "set" : "none",
                      ui_alpha ? "set" : "none", uir, frames, frames_max);

@@ -2,6 +2,7 @@
 // again when bound, all others skip the search, a new shader at a freed one's address does not inherit its entry, and
 // draw calls are timed on one frame in 16. Links the mod's own objects except d3d11_hooks.cpp (included here) and dllmain.cpp.
 #include "../src/hooks/d3d11_hooks.cpp"
+#include "hardware_frame.h"
 
 #include <MinHook.h>
 #include <d3dcompiler.h>
@@ -105,7 +106,9 @@ int main() {
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     take_frame_cost();
     int measured = 0;
+    const auto start = std::chrono::steady_clock::now();
     for (int frame = 0; frame < 160; ++frame) {
+        HardwareFrame cap;
         for (int i = 0; i < 10; ++i)
             ctx->Draw(3, 0);
         const FrameCost c = take_frame_cost();
@@ -113,6 +116,8 @@ int main() {
         CHECK(c.draws == (c.measured ? 10u : 0u) && (c.hook_ms > 0) == c.measured, "frame %d: %u draws, measured %d", frame, c.draws, c.measured);
     }
     CHECK(measured == 10, "%d of 160 frames measured, expected 10", measured);
+    CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() >= 160.0 / 60,
+          "hardware test exceeded 60 FPS");
     printf("%s: %d checks, %d failed\n", g_fail ? "FAIL" : "PASS", g_checks, g_fail);
     fflush(stdout);
     ExitProcess(g_fail != 0);

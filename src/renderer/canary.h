@@ -73,6 +73,8 @@ void preserve_full_target(ID3D11DeviceContext* ctx);
 void record_bottom_target(ID3D11DeviceContext* ctx);
 // Render thread: these targets are about to be written (OMSetRenderTargets) / were written (dispatch UAVs).
 void on_set_targets(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv);
+// Any thread, after a view was created: its address may have belonged to a view with other contents.
+void forget_view(ID3D11ShaderResourceView* v);
 void on_set_uavs(UINT n, ID3D11UnorderedAccessView* const* uavs);
 void after_dispatch(ID3D11DeviceContext* ctx);
 

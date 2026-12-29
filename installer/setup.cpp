@@ -140,7 +140,12 @@ void write_file(const fs::path& p, const void* data, size_t n) {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) fail(L"cannot write " + p.wstring() + L" (is the folder read-only? run Setup as administrator)");
         f.write(static_cast<const char*>(data), std::streamsize(n));
-        if (!f) fail(L"cannot write " + p.wstring());
+        f.close();  // the last part is written here: a full disk may show only now
+        if (!f) {
+            std::error_code ec;
+            fs::remove(tmp, ec);
+            fail(L"cannot write " + p.wstring() + L" (is the disk full?)");
+        }
     }
     if (!MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         fs::remove(tmp);
@@ -276,13 +281,18 @@ void http_download(const std::wstring& url, const fs::path& out, const Log& log,
         DWORD n = 0;
         if (!WinHttpReadData(r, buf.data(), DWORD(buf.size()), &n)) { close(); fail(L"download interrupted: " + url); }
         if (!n) break;
-        f.write(buf.data(), n);
+        if (!f.write(buf.data(), n)) break;
         got += n;
         int pct = total ? int(got * 100 / total) : -1;
         if (pct != last) { progress(pct); last = pct; }
     }
     close();
     f.close();
+    if (!f) {
+        std::error_code ec;
+        fs::remove(tmp, ec);
+        fail(L"cannot write " + out.wstring() + L" (is the disk full? the downloads need about 500 MB for a moment)");
+    }
     fs::rename(tmp, out);
     log(L"    downloaded " + std::to_wstring(got / (1024 * 1024)) + L" MB");
 }
@@ -496,49 +506,59 @@ void install(const fs::path& bin, const fs::path& cache, bool force, const AskFo
             fail(widen(proxy) + L" belongs to another mod; nothing was changed.");
     }
 
-    std::wstring id = timestamp();
+    const std::wstring now = timestamp();
+    std::wstring id = now;
+    for (int n = 2; fs::exists(s.dir / L"tx" / id); ++n) id = now + L"-" + std::to_wstring(n);  // never into an older backup
     fs::path tx_dir = s.dir / L"tx" / id;
     fs::create_directories(tx_dir);
     json::Value before = s.files();
     json::Value created = json::Value::arr(), replaced = json::Value::arr();
-    for (const auto& [name, data] : p.files) {
-        fs::path t = bin / name;
-        std::error_code ec;
-        if (fs::exists(t, ec)) {
-            if (sha_file(t) == payload_sha[name]) {
-                s.files().set(name, json::Value::str(payload_sha[name]));
-                continue;
-            }
-            fs::copy_file(t, tx_dir / name, fs::copy_options::overwrite_existing);
-            // An older copy of this mod that no installer recorded (copied by hand) is an upgrade: kept as a backup,
-            // but Uninstall removes the mod instead of bringing the old version back without its runtime.
-            if (name == "dinput8.dll" && s.owned(name) != sha_file(t) && is_our_mod(t))
+    auto record = [&] {
+        json::Value t = json::Value::obj();
+        t.set("id", json::Value::str(narrow(id)));
+        t.set("release", json::Value::str(kRelease));
+        t.set("created", created);
+        t.set("replaced", replaced);
+        t.set("before", before);
+        s.tx().a.push_back(t);
+        save_state(s);
+    };
+    try {
+        for (const auto& [name, data] : p.files) {
+            fs::path t = bin / name;
+            std::error_code ec;
+            if (fs::exists(t, ec)) {
+                if (sha_file(t) == payload_sha[name]) {
+                    s.files().set(name, json::Value::str(payload_sha[name]));
+                    continue;
+                }
+                fs::copy_file(t, tx_dir / name, fs::copy_options::overwrite_existing);
+                // An older copy of this mod that no installer recorded (copied by hand) is an upgrade: kept as a backup,
+                // but Uninstall removes the mod instead of bringing the old version back without its runtime.
+                if (name == "dinput8.dll" && s.owned(name) != sha_file(t) && is_our_mod(t))
+                    created.a.push_back(json::Value::str(name));
+                else
+                    replaced.a.push_back(json::Value::str(name));
+            } else {
                 created.a.push_back(json::Value::str(name));
-            else
-                replaced.a.push_back(json::Value::str(name));
-        } else {
-            created.a.push_back(json::Value::str(name));
+            }
+            write_file(t, data.data(), data.size());
+            s.files().set(name, json::Value::str(payload_sha[name]));
+            log(L"    installed " + widen(name));
         }
-        write_file(t, data.data(), data.size());
-        s.files().set(name, json::Value::str(payload_sha[name]));
-        log(L"    installed " + widen(name));
+        // The runtime's start settings (its own menu off), so that menu is hidden from the first start. Never replaces an
+        // existing file; the runtime adds the settings that are missing. Not recorded: it is a settings file, like the ini.
+        const fs::path settings = bin / L"rtx-encore.jsonc";
+        if (std::error_code ec; !fs::exists(settings, ec)) {
+            const Bytes b = embedded(kSettingsResource);
+            write_file(settings, b.data(), b.size());
+            log(L"    installed rtx-encore.jsonc (settings)");
+        }
+    } catch (...) {  // stopped halfway: what is already in place stays on record, so Uninstall can undo it
+        record();
+        throw;
     }
-    // The runtime's start settings (its own menu off), so that menu is hidden from the first start. Never replaces an
-    // existing file; the runtime adds the settings that are missing. Not recorded: it is a settings file, like the ini.
-    const fs::path settings = bin / L"rtx-encore.jsonc";
-    if (std::error_code ec; !fs::exists(settings, ec)) {
-        const Bytes b = embedded(kSettingsResource);
-        write_file(settings, b.data(), b.size());
-        log(L"    installed rtx-encore.jsonc (settings)");
-    }
-    json::Value t = json::Value::obj();
-    t.set("id", json::Value::str(narrow(id)));
-    t.set("release", json::Value::str(kRelease));
-    t.set("created", created);
-    t.set("replaced", replaced);
-    t.set("before", before);
-    s.tx().a.push_back(t);
-    save_state(s);
+    record();
     log(L"Done: " + std::to_wstring(created.a.size()) + L" added, " + std::to_wstring(replaced.a.size()) +
         L" replaced (backed up).");
 }
@@ -571,6 +591,19 @@ void rollback(const fs::path& bin, const Log& log) {
 
 void uninstall(const fs::path& bin, const Log& log) {
     if (game_running()) fail(L"Close Kingdom Come: Deliverance first.");
+    // The mod was first installed by hand (the zip) if Setup found it unrecorded, or if it outlives the undoing below.
+    // Its runtime files are then on no record either, and would keep running in the game without it.
+    const fs::path mod = bin / L"dinput8.dll";
+    bool by_hand = false;
+    {
+        State s = load_state(bin);
+        for (const auto& t : s.tx().a) {
+            const json::Value* id = t.get("id");
+            const auto made = names(t.get("created"));
+            by_hand |= id && std::find(made.begin(), made.end(), "dinput8.dll") != made.end() &&
+                       is_our_mod(s.dir / L"tx" / widen(id->s) / L"dinput8.dll");
+        }
+    }
     while (!load_state(bin).tx().a.empty()) rollback(bin, log);
     State s = load_state(bin);
     for (const auto& [n, v] : s.files().o) {
@@ -580,6 +613,25 @@ void uninstall(const fs::path& bin, const Log& log) {
             fs::remove(t);
             log(L"    removed " + widen(n));
         }
+    }
+    if (is_our_mod(mod)) {
+        by_hand = true;
+        fs::remove(mod);
+        log(L"    removed dinput8.dll");
+    }
+    if (by_hand) {
+        auto drop = [&](const char* name, const char* sha) {
+            std::error_code ec;
+            if (!fs::exists(bin / name, ec)) return;
+            if (sha_file(bin / name) == sha) {
+                fs::remove(bin / name);
+                log(L"    removed " + widen(name));
+            } else {
+                log(L"    " + widen(name) + L" is not the file this mod uses; left in place");
+            }
+        };
+        drop("version.dll", kEncoreDllSha);
+        for (auto [name, sha] : kStreamlineFiles) drop(name, sha);
     }
     std::error_code ec;
     fs::remove_all(s.dir, ec);

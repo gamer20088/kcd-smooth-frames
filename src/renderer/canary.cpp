@@ -7,6 +7,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -51,14 +52,24 @@ struct Input {
     bool screen = false;
 };
 static std::unordered_map<ID3D11ShaderResourceView*, Input> g_inputs;
-// Views in g_inputs that are not screen textures (materials: nearly every input of the scene's thousands of draws),
-// so a draw with nothing to fill costs one compare per input. A colliding view just takes the slow path.
-// Valid only while g_inputs holds its references: cleared together with it.
-static ID3D11ShaderResourceView* g_not_screen[1024];
-static ID3D11ShaderResourceView*& not_screen_slot(ID3D11ShaderResourceView* v) {
+// Views that are not screen textures (materials: nearly every input of the scene's thousands of draws), so a draw with
+// nothing to fill costs one compare per input. A colliding view just takes the slow path. Kept from frame to frame
+// without a reference: a view is only marked while it is bound, and one created later at a freed view's address is
+// forgotten in forget_view (any thread). A part is also cleared every frame, in case a view came to life elsewhere.
+static constexpr unsigned kMaterialBits = 14;
+static std::atomic<ID3D11ShaderResourceView*> g_not_screen[1u << kMaterialBits];
+static std::atomic<ID3D11ShaderResourceView*>& not_screen_slot(ID3D11ShaderResourceView* v) {
     const uintptr_t p = reinterpret_cast<uintptr_t>(v) >> 4;
-    return g_not_screen[(p ^ (p >> 10)) & 1023];
+    return g_not_screen[(p ^ (p >> kMaterialBits)) & (std::size(g_not_screen) - 1)];
 }
+static bool is_material(ID3D11ShaderResourceView* v) {
+    return not_screen_slot(v).load(std::memory_order_relaxed) == v;
+}
+static void forget_materials(size_t first, size_t n) {
+    for (size_t i = 0; i < n; ++i)
+        g_not_screen[(first + i) % std::size(g_not_screen)].store(nullptr, std::memory_order_relaxed);
+}
+void forget_view(ID3D11ShaderResourceView* v) { not_screen_slot(v).compare_exchange_strong(v, nullptr); }
 // References prevent pointer reuse until Present; a new write removes the exemption.
 static std::vector<ID3D11Resource*> g_full_layout;
 // Water reflection history survives Present and alternates between two textures.
@@ -210,6 +221,8 @@ static void flush_views() {
     g_views.clear();
 }
 
+static void flush_clamp_temps();
+
 void on_present() {
     g_frame.active = g_status.active;
     g_frame.clear_view = g_status.clear_view;
@@ -221,7 +234,8 @@ void on_present() {
         log_consumers();
     g_filled.clear();
     g_inputs.clear();
-    memset(g_not_screen, 0, sizeof(g_not_screen));
+    constexpr size_t kPart = std::size(g_not_screen) / 64;
+    forget_materials(size_t(g_frame_no % 64) * kPart, kPart);
     clear_full_layout();
     g_textures.clear();
     const bool had_taa = g_taa_this_frame;
@@ -230,7 +244,9 @@ void on_present() {
     game::Vec2 native = game::native_size();
     if (!on() || native.x != g_native.x || native.y != g_native.y) {
         flush_views();
+        flush_clamp_temps();
         clear_bottom_targets();
+        forget_materials(0, std::size(g_not_screen));  // "screen texture" depends on the native size
         g_native = native;
     }
     if (!on()) {
@@ -422,6 +438,17 @@ struct ClampFill {
         ID3D11Texture2D* col = nullptr;
         ID3D11Texture2D* row = nullptr;
         ID3D11ShaderResourceView* srv[2] = {};
+
+        void release() {
+            for (auto* v : srv)
+                if (v)
+                    v->Release();
+            if (row)
+                row->Release();
+            if (col)
+                col->Release();
+            *this = {};
+        }
     };
     bool failed = false;
     ID3D11VertexShader* vs = nullptr;
@@ -485,13 +512,7 @@ struct ClampFill {
              SUCCEEDED(device->CreateShaderResourceView(t.row, &sd, &t.srv[1]));
         if (!ok) {
             logf("canary: clamp temps (format %d, view %d, %ux%u) failed", format, view, w, h);
-            for (ID3D11ShaderResourceView*& v : t.srv)
-                if (v)
-                    v->Release(), v = nullptr;
-            if (t.row)
-                t.row->Release(), t.row = nullptr;
-            if (t.col)
-                t.col->Release(), t.col = nullptr;
+            t.release();
             return nullptr;
         }
         return &t;
@@ -513,8 +534,8 @@ struct ClampFill {
         *by = std::min(j.mh, j.near_ ? j.sh + kNearBand : j.sh + 4 + UINT(ceilf(float(j.mh) * band)));
     }
 
-    void draw_job(ID3D11DeviceContext* ctx, ID3D11Device* device, const Job& j, DrawFn draw,
-                  std::optional<PaddingStateBackup>& shared) {
+    float draw_job(ID3D11DeviceContext* ctx, ID3D11Device* device, const Job& j, DrawFn draw,
+                   std::optional<PaddingStateBackup>& shared) {
         UINT bx, by;
         band(j, &bx, &by);
         // Two draws, one scissor each (a single viewport only uses scissor slot 0): the band right of the sub-rect
@@ -524,7 +545,7 @@ struct ClampFill {
         D3D11_RECT rects[2];
         const UINT nrect = clamp_rects(j.mh, j.sw, j.sh, bx, by, j.bottom, rects);
         if (!nrect)
-            return;
+            return 0;
         const UINT p[4] = {j.sw, j.sh, j.bottom ? j.mh - j.sh : 0, 0};
         ctx->UpdateSubresource(params, 0, nullptr, p, 0, 0);
         // One engine-state backup per engine draw/dispatch (fill_inputs owns it and restores after the last fill):
@@ -549,25 +570,37 @@ struct ClampFill {
         D3D11_VIEWPORT vp = {0, 0, float(j.mw), float(j.mh), 0, 1};
         ctx->RSSetViewports(1, &vp);
         ctx->PSSetShaderResources(0, 2, j.temp->srv);
+        float mpx = 0;
         for (UINT i = 0; i < nrect; ++i) {
             ctx->RSSetScissorRects(1, &rects[i]);
             draw(ctx, 3, 0);
-            g_frame.clamp_mpx += float(rects[i].right - rects[i].left) * float(rects[i].bottom - rects[i].top) * 1e-6f;
+            const float area = float(rects[i].right - rects[i].left) * float(rects[i].bottom - rects[i].top) * 1e-6f;
+            g_frame.clamp_mpx += area;
+            mpx += area;
         }
+        return mpx;
     }
 
     // All fills of one engine draw: every copy, then every draw, so the GPU changes between copying and
     // drawing once and not once per texture.
-    void run(ID3D11DeviceContext* ctx, ID3D11Device* device, std::vector<Job>& jobs, DrawFn draw,
-             std::optional<PaddingStateBackup>& shared) {
+    double run(ID3D11DeviceContext* ctx, ID3D11Device* device, std::vector<Job>& jobs, DrawFn draw,
+               std::optional<PaddingStateBackup>& shared) {
         for (const Job& j : jobs)
             copy(ctx, j);
+        double mpx = 0;
         for (const Job& j : jobs)
-            draw_job(ctx, device, j, draw, shared);
+            mpx += draw_job(ctx, device, j, draw, shared);
+        return mpx;
     }
 };
 
 static ClampFill g_clamp;
+
+static void flush_clamp_temps() {
+    for (auto& entry : g_clamp.temps)
+        entry.second.release();
+    g_clamp.temps.clear();
+}
 
 // Integer formats: Load as float4 would not round-trip, and nothing filters them.
 static bool clampable(DXGI_FORMAT f) {
@@ -586,8 +619,6 @@ static bool clampable(DXGI_FORMAT f) {
 }
 
 static ID3D11View* view_for(ID3D11Device* device, ID3D11Resource* res, DXGI_FORMAT format, UINT mip, bool depth) {
-    if (g_views.size() > 256)
-        flush_views();
     auto k = std::make_tuple(static_cast<void*>(res), mip, format);
     auto it = g_views.find(k);
     if (it != g_views.end())
@@ -635,7 +666,7 @@ static ID3D11DeviceContext1* ctx1(ID3D11DeviceContext* ctx, ID3D11Device* device
 static bool make_job(ID3D11Device* device, ID3D11Resource* res, const D3D11_TEXTURE2D_DESC& td, DXGI_FORMAT format,
                      UINT mip, UINT mw, UINT mh, UINT sw, UINT sh, bool bottom, bool near_,
                      const std::vector<ClampFill::Job>& jobs, ClampFill::Job* out) {
-    if ((td.BindFlags & D3D11_BIND_DEPTH_STENCIL) || !(td.BindFlags & D3D11_BIND_RENDER_TARGET) || !clampable(format) ||
+    if ((td.BindFlags & D3D11_BIND_DEPTH_STENCIL) || !(td.BindFlags & D3D11_BIND_RENDER_TARGET) ||
         !sw || !sh || !g_clamp.ensure(device))
         return false;
     ID3D11View* view = view_for(device, res, format, mip, false);
@@ -767,11 +798,13 @@ static void fill_inputs(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* cons
     std::optional<PaddingStateBackup> shared;
     static std::vector<ClampFill::Job> jobs;
     jobs.clear();
+    // Queued jobs borrow their RTVs from g_views until run() finishes.
+    if (g_views.size() > 256)
+        flush_views();
     const auto done = [&](ID3D11Resource* res, const D3D11_TEXTURE2D_DESC& td, DXGI_FORMAT format, UINT m, UINT mw, UINT mh,
-                          UINT sw, UINT sh, float mpx) {
+                          UINT sw, UINT sh) {
         ConsumerStats& cs = g_consumers[g_consumer];
         ++cs.fills;
-        cs.mpx += mpx;
         if (mw * mh > cs.w * cs.h)
             cs.w = mw, cs.h = mh, cs.format = format, cs.mip = m;
         ++g_frame.fills;
@@ -801,7 +834,7 @@ static void fill_inputs(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* cons
                 srv->GetDesc(&input.desc);
         }
         if (!input.screen) {
-            not_screen_slot(srv) = srv;
+            not_screen_slot(srv).store(srv, std::memory_order_relaxed);
             continue;
         }
         ID3D11Resource* res = input.resource.Get();
@@ -833,41 +866,47 @@ static void fill_inputs(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* cons
             uint8_t& level = g_filled[key(res, m)];
             if (level >= uint8_t(need))
                 continue;
+            // A typeless mip can later be sampled through a filterable view. Skipping
+            // an integer view must not mark the shared mip as repaired.
+            if (g_status.clamping && !clampable(vd.Format)) {
+                ++g_frame.skipped;
+                continue;
+            }
             level = uint8_t(need);
             if (!device)
                 ctx->GetDevice(&device);
             if (g_status.clamping) {
+                // A second slot may widen a queued fill. Reuse its validated view and scratch pair.
+                const auto twin = std::find_if(jobs.begin(), jobs.end(), [&](const auto& j) { return j.res == res && j.mip == m; });
+                if (twin != jobs.end() && twin->view == vd.Format) {
+                    twin->near_ = false;
+                    continue;
+                }
                 ClampFill::Job job;
                 if (!make_job(device, res, td, vd.Format, m, mw, mh, sw, sh, bottom, need == Need::Near, jobs, &job)) {
                     ++g_frame.skipped;
                     continue;
                 }
-                // The same texture twice in one draw: the wider fill covers both.
-                const auto twin = std::find_if(jobs.begin(), jobs.end(), [&](const auto& j) { return j.res == res && j.mip == m; });
+                // A different view format still needs the compatibility checks above.
                 if (twin != jobs.end()) {
                     twin->near_ = false;
                     continue;
                 }
                 jobs.push_back(job);
-                UINT bx, by;
-                ClampFill::band(job, &bx, &by);
-                RECT rects[2];
-                float mpx = 0;
-                for (UINT r = 0, n = clamp_rects(mh, sw, sh, bx, by, bottom, rects); r < n; ++r)
-                    mpx += float(rects[r].right - rects[r].left) * float(rects[r].bottom - rects[r].top) * 1e-6f;
-                done(res, td, vd.Format, m, mw, mh, sw, sh, mpx);
+                done(res, td, vd.Format, m, mw, mh, sw, sh);
                 continue;
             }
             if (fill(ctx, device, res, td, vd.Format, m, mw, mh, sw, sh, draw, bottom))
-                done(res, td, vd.Format, m, mw, mh, sw, sh, 0);
+                done(res, td, vd.Format, m, mw, mh, sw, sh);
             else
                 ++g_frame.skipped;
         }
     }
     if (!jobs.empty()) {
         gpu_timing::fill_begin(ctx);
-        g_clamp.run(ctx, device, jobs, draw, shared);
+        const double mpx = g_clamp.run(ctx, device, jobs, draw, shared);
         gpu_timing::fill_end(ctx);
+        g_consumers[g_consumer].mpx += mpx;
     }
     shared.reset();  // restore the engine's state before its draw
     if (device)
@@ -890,7 +929,7 @@ void before_draw(ID3D11DeviceContext* ctx, DrawFn draw, uint32_t vs_slots, uint3
             ID3D11ShaderResourceView* v = bound[i];
             if (!v)
                 continue;
-            if ((slots >> i & 1) && not_screen_slot(v) != v)
+            if ((slots >> i & 1) && !is_material(v))
                 where[n] = uint16_t(stage << 8 | i), inputs[n++] = v;
             else
                 v->Release();

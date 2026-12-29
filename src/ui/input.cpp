@@ -87,6 +87,9 @@ void install() {
 
 void set_captured(bool on) {
     direct_input::set_blocked(on);
+    // The overlay uses captured to decide whether it must release DirectInput on close.
+    // Only the cursor detours depend on all three user32 hooks being available.
+    g_status.captured = on;
     if (!g_status.hooked || on == g_captured)
         return;
     if (on) {
@@ -108,12 +111,10 @@ void set_captured(bool on) {
             g_status.game_set_cursor = g_status.game_clip_cursor = g_status.game_get_cursor = 0;
         }
         g_captured = true;
-        g_status.captured = true;
         o_clip_cursor(nullptr);
         return;
     }
     g_captured = false;
-    g_status.captured = false;
     bool clipped, recentred;
     RECT clip;
     POINT frozen;

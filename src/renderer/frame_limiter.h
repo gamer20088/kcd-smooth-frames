@@ -5,7 +5,7 @@
 // slReflexSetOptions calls ("[REFLEX-CAP] replay"); KCD1 (DirectX 11, no Reflex integration) never makes one, and
 // Encore adds no CPU-wait fallback (its MENU-AND-OVERLAY.md), so its limit has no effect here.
 //
-// This one waits on the render thread (CD3D9Renderer::RT_EndFrame), with a high-resolution waitable timer and a short
+// This one waits on the render thread (RT_EndFrame or standalone RT_PresentFast), with a high-resolution timer and a short
 // spin for the last ~0.3 ms, in two parts. Before the present a finished frame is held only as long as the slowest
 // recent frames needed (Hold), so frames still reach the screen evenly; the rest of the interval is waited after the
 // present. Holding every frame for the whole interval was even too, but showed each one later than necessary.
@@ -17,7 +17,8 @@ namespace kc::frame_limiter {
 void configure(int fps);  // 0 = off
 int fps();
 // Render thread, once per rendered frame, around its present. `fg_factor`: presented frames per rendered frame now.
-void before_present(unsigned fg_factor);
+// Standalone fast presents have no frame-queue signal. Never wait on a previous scene's fence there.
+void before_present(unsigned fg_factor, bool use_frame_queue = true);
 void after_present();
 // The rendered-frame limit in force (0 = off).
 float rendered_limit();

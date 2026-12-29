@@ -77,8 +77,24 @@ static ULONGLONG g_retry_at;            // init failed: retry after this tick (n
 static int g_init_failures;
 static uint64_t g_frame_serial, g_drawn_serial;  // drawn at most once per engine frame
 static bool g_drawn;                    // the menu was drawn into the last frame (visible())
-static std::atomic<bool> g_menu_visible;   // F8
-static bool g_menu_key_down;
+static std::atomic<bool> g_menu_visible;
+static bool g_menu_key_down, g_fg_key_down;
+
+// A full press and release can fit between two render frames. Only latch the two configured
+// shortcuts. The window thread never reads config or calls the renderer.
+struct Shortcut {
+    static constexpr UINT pressed = 0x100;
+    std::atomic<UINT> key{};
+    // When polling last saw the key down. While a level loads, the window thread can handle the message of
+    // that same press seconds later: it must not count as a second one.
+    std::atomic<LONG> seen{static_cast<LONG>(GetTickCount())};
+    void press(UINT vk, LONG time) {
+        if (vk && vk < pressed && time - seen.load() > 0)
+            key.compare_exchange_strong(vk, vk | pressed);
+    }
+    bool take(UINT vk) { return key.exchange(vk) == (vk | pressed); }
+};
+static Shortcut g_menu_shortcut, g_fg_shortcut;
 
 static LARGE_INTEGER g_qpc_freq, g_qpc_last;
 static float g_frame_ms;
@@ -133,6 +149,13 @@ static void queue(const QueuedMessage& m) {
 }
 
 static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    if (msg == WM_KEYDOWN && !(lparam & (1L << 30))) {
+        g_menu_shortcut.press(UINT(wparam), GetMessageTime());
+        g_fg_shortcut.press(UINT(wparam), GetMessageTime());
+    } else if (msg == WM_KILLFOCUS) {
+        g_menu_shortcut.key.fetch_and(~Shortcut::pressed);
+        g_fg_shortcut.key.fetch_and(~Shortcut::pressed);
+    }
     if (!g_wndproc_thread.exchange(GetCurrentThreadId()))
         logf("overlay: window messages on thread %lu", GetCurrentThreadId());
     cvars::run_main_thread();  // the engine's console, on its own thread (game/cvars.h)
@@ -356,23 +379,27 @@ static bool ensure_init(ID3D11Device* device, HWND window) {
     return g_initialized;
 }
 
-static void poll_key(UINT key, bool* was_down, std::atomic<bool>* visible) {
-    bool down = false;
-    if (GetAsyncKeyState(static_cast<int>(key)) & 0x8000) {
+static bool poll_key(UINT key, Shortcut& shortcut, bool& was_down, bool capturing) {
+    const bool tapped = shortcut.take(capturing ? 0 : key);
+    const bool down = key && (GetAsyncKeyState(static_cast<int>(key)) & 0x8000);
+    if (down)
+        shortcut.seen = static_cast<LONG>(GetTickCount());
+    bool focused = false;
+    if (down || tapped) {
         const HWND foreground = GetForegroundWindow();
         if (g_window) {
-            down = foreground == g_window;
-        } else if (foreground) {
-            // The first F8 press opens the menu and triggers lazy swap-chain initialization.
+            focused = foreground == g_window;
+        } else if (foreground && &shortcut == &g_menu_shortcut) {
+            // The first menu press triggers lazy swap-chain initialization.
             // Before then, use the foreground window's process to recognize the game.
             DWORD owner = 0;
             GetWindowThreadProcessId(foreground, &owner);
-            down = owner == GetCurrentProcessId();
+            focused = owner == GetCurrentProcessId();
         }
     }
-    if (down && !*was_down)
-        *visible = !*visible;
-    *was_down = down;
+    const bool fire = focused && !capturing && !was_down;
+    was_down = focused && down;
+    return fire;
 }
 
 static void update_timing() {
@@ -911,7 +938,8 @@ static void capture_key() {
             *g_capture_target = static_cast<UINT>(vk);
         }
         config_save();
-        g_menu_key_down = true;  // the key is down right now: do not act on it
+        g_menu_key_down = g_fg_key_down = true;  // do not act on the key being assigned
+        g_menu_shortcut.seen = g_fg_shortcut.seen = static_cast<LONG>(GetTickCount());
         g_capturing_key = false;
         logf("overlay: key set to 0x%02X (%s)", *g_capture_target, key_name(*g_capture_target).c_str());
         break;
@@ -1306,7 +1334,7 @@ static void diagnostics() {
          ec.present ? ec.version.c_str() : "not found", ec.status ? "status file" : "no status file", ec.gpu.c_str(),
          ec.fg_state.c_str(), ec.fg_dll.c_str(), ec.max_multiplier, f.active ? "on" : "off",
          ec.menu_hidden ? "hidden" : ec.restart_to_hide ? "hidden from the next start" : "shown (recovery)");
-    note(col::kMuted, "F10: DLSS capture (kcd_dlss_*_1..4.bmp). Recovery: [ui] replace_encore_menu=0.");
+    note(col::kMuted, "Ctrl+Shift+F10: DLSS capture (kcd_dlss_*_1..4.bmp). Recovery: [ui] replace_encore_menu=0.");
 }
 
 static void about() {
@@ -1614,15 +1642,17 @@ void begin_frame() {
         config().vsync_to_game = false;
     }
     ++g_frame_serial;
-    poll_key(config().toggle_key, &g_menu_key_down, &g_menu_visible);
+    if (poll_key(config().toggle_key, g_menu_shortcut, g_menu_key_down, g_capturing_key))
+        g_menu_visible = !g_menu_visible;
+    // Standalone title/loading presents can skip every overlay draw once the menu closes.
+    if (!g_menu_visible && input::status().captured) {
+        logf("overlay: input while open: mouse reports raw %u, legacy %u; cursor %s, OS position fed %u frames",
+             g_in.raw_mouse, g_in.legacy_mouse, g_in.virtual_cursor ? "virtual" : "OS", g_in.os_cursor_fed);
+        input::set_captured(false);
+    }
     // Optional frame generation on/off key (same focus rule as the menu key).
-    static bool fg_down;
-    const UINT fk = config().fg_toggle_key;
-    const bool down = fk && !g_capturing_key && (GetAsyncKeyState(static_cast<int>(fk)) & 0x8000) &&
-                      g_window && GetForegroundWindow() == g_window;
-    if (down && !fg_down)
+    if (poll_key(config().fg_toggle_key, g_fg_shortcut, g_fg_key_down, g_capturing_key))
         controls::toggle_fg();
-    fg_down = down;
 }
 
 static DXGI_FORMAT typed_rtv_format(DXGI_FORMAT f) {
@@ -1770,9 +1800,6 @@ static bool build() {
         input::real_cursor_pos(&g_in.last_real);
         ScreenToClient(g_window, &g_in.last_real);
     }
-    if (!visible && input::status().captured)  // just closed
-        logf("overlay: input while open: mouse reports raw %u, legacy %u; cursor %s, OS position fed %u frames",
-             g_in.raw_mouse, g_in.legacy_mouse, g_in.virtual_cursor ? "virtual" : "OS", g_in.os_cursor_fed);
     input::set_captured(visible);
     if (!visible && !config().show_fps && !hint_pending())
         return false;

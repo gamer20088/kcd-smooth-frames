@@ -142,6 +142,7 @@ int main() {
                 m[x]->Release(), mt[x]->Release();
                 dev->CreateTexture2D(&md, nullptr, &mt[x]);
                 dev->CreateShaderResourceView(mt[x], nullptr, &m[x]);
+                kc::canary::forget_view(m[x]);  // as the CreateShaderResourceView hook does
             }
         }
         ID3D11ShaderResourceView* none[8] = {};

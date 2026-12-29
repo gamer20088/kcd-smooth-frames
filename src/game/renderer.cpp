@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "core/log.h"
+#include "game/sun_samples.h"
 #include "game/symbols.h"
 
 namespace kc::game {
@@ -138,10 +139,10 @@ static bool __fastcall hk_sun_shafts_is_visible(void* self) {
     if (r && g_probe.fix_fullscreen_uv) {
         Vec2 s = field<Vec2>(r, kViewportScale);
         float area = s.x * s.y;
-        if (area > 0.01f && area < 0.999f) {
-            int* samples = reinterpret_cast<int*>(reinterpret_cast<uintptr_t>(self) + kSunShaftsVisSamples);
-            *samples = static_cast<int>(*samples / area);
-        }
+        if (area > 0.01f && area < 0.999f)
+            return with_full_target_samples(
+                reinterpret_cast<int*>(reinterpret_cast<uintptr_t>(self) + kSunShaftsVisSamples), area,
+                [self] { return o_sun_shafts_is_visible(self); });
     }
     return o_sun_shafts_is_visible(self);
 }

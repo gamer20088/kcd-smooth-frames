@@ -1,11 +1,13 @@
 // direct_input.cpp with the system's own dinput8.dll: hooks both interface versions, then reads an unacquired-safe
 // background keyboard blocked and unblocked. No keys are sent.
 #include "../src/ui/direct_input.cpp"
+#include "../src/ui/input.cpp"
 
 #include <cstdarg>
 #include <cstdio>
 #include <vector>
 namespace kc {
+void* proxy_direct_input_create() { return nullptr; }
 void logf(const char* f, ...) { va_list a; va_start(a, f); printf("  log: "); vprintf(f, a); printf("\n"); va_end(a); }
 }  // namespace kc
 using namespace kc::direct_input;
@@ -49,6 +51,13 @@ int main() {
     CHECK(keys[1] == 0x80, "gamepads are left alone");
     set_blocked(false);
 
+    // Cursor hooks can fail independently of DirectInput. The overlay checks captured before releasing.
+    kc::input::set_captured(true);
+    CHECK(g_blocked && kc::input::status().captured, "capture is tracked even without cursor hooks");
+    if (kc::input::status().captured)
+        kc::input::set_captured(false);
+    CHECK(!g_blocked, "closing the menu restores DirectInput without cursor hooks");
+
     MH_Initialize();
     auto* create = reinterpret_cast<void*>(GetProcAddress(LoadLibraryW(L"dinput8.dll"), "DirectInput8Create"));
     CHECK(install(create), "hooks the system's DirectInput");
@@ -61,6 +70,15 @@ int main() {
         BYTE s[256];
         CHECK(kb->GetDeviceState(256, s) == DIERR_NOTACQUIRED || kb->GetDeviceState(256, s) == DIERR_INVALIDPARAM, "real device: errors come through the hook");
         CHECK(device_type(kb) == DI8DEVTYPE_KEYBOARD, "real device: recognised as a keyboard");
+        IDirectInputDevice8W* mouse = nullptr;
+        CHECK(SUCCEEDED(di->CreateDevice(GUID_SysMouse, &mouse, nullptr)) && mouse, "system mouse created");
+        if (mouse) {
+            void** table = *reinterpret_cast<void***>(mouse);
+            CHECK(device_type(mouse) == DI8DEVTYPE_MOUSE, "real device: recognised as a mouse");
+            CHECK(MH_EnableHook(table[kGetDeviceState]) == MH_ERROR_ENABLED, "mouse state already hooked");
+            CHECK(MH_EnableHook(table[kGetDeviceData]) == MH_ERROR_ENABLED, "mouse events already hooked");
+            mouse->Release();
+        }
         kb->Release(); di->Release();
     }
     MH_Uninitialize();

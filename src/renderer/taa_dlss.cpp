@@ -28,10 +28,12 @@
 #include "renderer/motion_blur.h"
 #include "renderer/screen_size_fix.h"
 #include "renderer/shadow_noise.h"
+#include "renderer/sr_fallback.h"
 #include "renderer/ui_depth.h"
 #include "renderer/state_backup.h"
 #include "renderer/velocity_format.h"
 #include "renderer/velocity_mask.h"
+#include "ui/capture_key.h"
 #include "upscaler/dlss.h"
 
 namespace kc::taa_dlss {
@@ -40,12 +42,11 @@ static Settings g_settings;
 static Status g_status;
 static bool g_reset = true;
 static uint64_t g_frames_since_reset;  // DLSS evaluations since the last history reset (F10 log)
-static bool g_sr_failed;
-static float g_failed_scale = 1.0f;
+static SrFallback g_sr_fallback;
 
 Settings& settings() { return g_settings; }
 const Status& status() { return g_status; }
-void request_reset() { g_reset = true; g_sr_failed = false; }
+void request_reset() { g_reset = true; g_sr_fallback.reset(); }
 
 // ---------------------------------------------------------------------------------------------------------
 // Shaders
@@ -382,7 +383,7 @@ struct Tex {
 };
 static Tex g_colour, g_depth, g_mv, g_out, g_bias;
 
-// ---- Diagnostics: F10 also saves the DLSS inputs (render resolution) and output ---------------------------------
+// ---- Diagnostics: Ctrl+Shift+F10 also saves the DLSS inputs (render resolution) and output ---------------------------------
 // kcd_dlss_input.bmp (scene colour DLSS receives), kcd_dlss_mv.bmp (motion: R/G = 128 + 4 x render pixels, blue = exactly
 // zero), kcd_dlss_output.bmp, plus a log line with motion statistics for the top corners, where vectors that point
 // off-screen leave DLSS without history. One synchronous readback, only on the key press.
@@ -685,7 +686,7 @@ void on_end_frame() {
 float requested_render_scale() {
     const auto& d = dlss::status();
     if (g_settings.mode != Mode::On || g_settings.output != Output::Dlss || !d.available ||
-        !g_status.shaders_ready || !game::ready() || (g_sr_failed && g_failed_scale == g_settings.render_scale))
+        !g_status.shaders_ready || !game::ready() || g_sr_fallback.blocks(g_settings.render_scale))
         return 1.0f;
     return g_settings.render_scale;
 }
@@ -792,10 +793,8 @@ static bool fail(const char* why) {
     g_status.last_ok = false;
     g_have_inputs = false;
     g_reset = true;
-    if (g_settings.output == Output::Dlss && g_settings.render_scale < 0.999f) {
-        g_sr_failed = true;
-        g_failed_scale = g_settings.render_scale;
-    }
+    if (g_settings.output == Output::Dlss && g_settings.render_scale < 0.999f)
+        g_sr_fallback.fail(g_settings.render_scale);
     return false;
 }
 
@@ -1026,7 +1025,7 @@ bool on_taa_draw(ID3D11DeviceContext* ctx, const d3d11::TaaShader& taa) {
             g_frames_since_reset = in.reset ? 0 : g_frames_since_reset + 1;
         }
         static bool f10_was;
-        const bool f10 = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
+        const bool f10 = capture_keys_down();
         if (ok && f10 && !f10_was) {
             if (skip)
                 logf("taa_dlss: F10: the DLSS image is not shown right now (inference skipped), nothing to capture");
@@ -1090,6 +1089,8 @@ bool on_taa_draw(ID3D11DeviceContext* ctx, const d3d11::TaaShader& taa) {
         fail("DLSS evaluate failed");
         return subnative;
     }
+    if (g_sr_fallback.good_frame(subnative))
+        logf("taa_dlss: trying DLSS below full resolution again");
     if (!g_status.last_ok || dimensions_changed)
         logf("taa_dlss: scene %ux%u -> %ux%u, output %s", rw, rh, w, h,
              g_settings.output == Output::Game ? "game AA" : (subnative ? "DLSS SR" : "DLAA"));

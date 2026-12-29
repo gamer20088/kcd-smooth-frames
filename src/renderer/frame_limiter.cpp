@@ -56,7 +56,7 @@ void wait_until(LONGLONG when) {
 }
 }  // namespace
 
-void before_present(unsigned fg_factor) {
+void before_present(unsigned fg_factor, bool use_frame_queue) {
     const int fps = g_fps.load();
     g_interval = 0;
     if (fps <= 0) {
@@ -88,7 +88,7 @@ void before_present(unsigned fg_factor) {
     // The render thread has nothing to do until the present, so it can see when the GPU finishes this frame. Without
     // that (no fences) the frame waits for the whole interval, as every frame did before.
     double shown = double(interval) * ms;
-    if (frame_queue::wait_finished(double(g_last + interval - start) * ms, g_timer))
+    if (use_frame_queue && frame_queue::wait_finished(double(g_last + interval - start) * ms, g_timer))
         shown = g_hold.next(double(now() - g_last) * ms, shown);
     wait_until(g_last + LONGLONG(shown / ms));
 }

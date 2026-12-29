@@ -1,5 +1,26 @@
 # Changelog
 
+## v2.5.3
+
+**Mostly fixes, and a little faster with DLSS.**
+
+- **Fixed: the map showed through Henry in the inventory** when you opened the inventory from the map with DLSS on.
+- **Fixed: sun rays vanished for a moment** when you turned back toward the sun with DLSS on.
+- **Fixed: DLSS could stay at full resolution after one failed frame**, until you changed the setting. It now tries again
+  by itself.
+- **Fixed: short taps were sometimes missed** on Delete and on the frame generation key.
+- **Fixed: F10 saved large diagnostic pictures into the game folder**, even when another program was in front. It now
+  takes Ctrl+Shift+F10 in the game. If you have old `kcd_*.bmp` files in `Bin\Win64`, you can delete them.
+- **The FPS limit now also works in the intro and on loading screens.**
+- **A damaged settings file is handled better.** The mod uses safe values, and Delete opens the menu if the saved key is unusable.
+- **Setup:** Uninstall now also removes a mod that was copied in by hand, and a full disk no longer leaves a broken file.
+- **A little less processor work with DLSS.** In a test on an RTX 3080 Ti at 1440p with DLSS Quality it saved about 0.2 ms
+  per frame, out of about 7.7 ms. DLAA's speed stays the same.
+
+Tested in play in one place (Rattay castle), windowed and with a 60 FPS limit. This version wasn't tested with HDR, in
+fullscreen, at night, in rain or indoors. If something looks wrong, please report it with your `kcd_clarity.log`. You can go
+back to [v2.5.2](https://github.com/gamer20088/kcd-smooth-frames/releases/tag/v2.5.2) at any time.
+
 ## v2.5.2
 
 **A bit faster with DLSS.**

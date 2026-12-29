@@ -92,6 +92,23 @@ int main(int argc, char** argv) {
     CHECK(GetFileAttributesW((path + L".nativefg-backup").c_str()) != INVALID_FILE_ATTRIBUTES, "backup made");
     CHECK(read_all(path + L".nativefg-backup") == kSample, "backup is the original");
 
+    for (const char* broken : {
+             R"({"frameGeneration":{"multiplier":2})",
+             R"({"frameGeneration":{"multiplier":2,"mode":"fixed}})",
+             R"({"frameGeneration":{"multiplier":2},"other":[1,2}})",
+             R"({"frameGeneration":{"multiplier":2}} /* unfinished)",
+             R"({"frameGeneration":{"multiplier":2}} {"next":1})"}) {
+        std::ofstream(path, std::ios::binary) << broken;
+        ec::set_path(path);
+        CHECK(!ec::available() && ec::get("frameGeneration", "multiplier").empty(), "accepted incomplete file: %s", broken);
+        CHECK(!ec::set("frameGeneration", "multiplier", "4") && read_all(path) == broken,
+              "edited incomplete file: %s", broken);
+    }
+    std::ofstream(path, std::ios::binary) << R"({"frameGeneration":{"multiplier":2},"items":[{"msg":"} ] \""}]})";
+    CHECK(ec::get("frameGeneration", "multiplier") == "2", "complete file after partial write");
+    std::ofstream(path, std::ios::binary) << kSample << std::string(1024 * 1024, ' ');
+    CHECK(!ec::available(), "oversized settings file accepted");
+
     if (argc > 1) {  // a real file copy
         wchar_t w[MAX_PATH];
         MultiByteToWideChar(CP_UTF8, 0, argv[1], -1, w, MAX_PATH);

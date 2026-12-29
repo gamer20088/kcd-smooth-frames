@@ -998,8 +998,10 @@ void dispatch(ID3D11DeviceContext* ctx, const Shader& cs, UINT x, UINT y, UINT z
     game::Vec2 d = game::current_downscale();
     game::Vec2 full = game::native_size();
     ID3D11Buffer* cb = nullptr;
-    if (g_status.enabled && cs.kind == Shader::TiledShadingCS && (d.x < 0.999f || d.y < 0.999f) && full.x > 0 &&
-        full.y > 0)
+    // The ray and tile-plane transforms both assume the full 2D grid. Never crop just one matching axis.
+    if (g_status.enabled && cs.kind == Shader::TiledShadingCS && (d.x < 0.999f || d.y < 0.999f) &&
+        d.x > 0 && d.x <= 1 && d.y > 0 && d.y <= 1 && full.x > 0 && full.y > 0 &&
+        z == 1 && x == ceilf(full.x / 8) && y == ceilf(full.y / 8))
         ctx->CSGetConstantBuffers(cs.cb_slot, 1, &cb);
     ID3D11Buffer* b = nullptr;
     if (cb) {
@@ -1027,15 +1029,13 @@ void dispatch(ID3D11DeviceContext* ctx, const Shader& cs, UINT x, UINT y, UINT z
             ++g_status.ps_fixed;
             // Only with the patched constants: the tile planes must be the sub-rect's. The shader finds its tile and its
             // light list through ScreenSize, not through the dispatch size.
-            if (z == 1) {
-                const UINT cx = tiled_groups(x, full.x, d.x), cy = tiled_groups(y, full.y, d.y);
-                static bool logged;
-                if (!logged && (cx != x || cy != y)) {
-                    logged = true;
-                    logf("screen_size_fix: main lighting %ux%u tiles instead of %ux%u", cx, cy, x, y);
-                }
-                x = cx, y = cy;
+            const UINT cx = tiled_groups(x, full.x, d.x), cy = tiled_groups(y, full.y, d.y);
+            static bool logged;
+            if (!logged && (cx != x || cy != y)) {
+                logged = true;
+                logf("screen_size_fix: main lighting %ux%u tiles instead of %ux%u", cx, cy, x, y);
             }
+            x = cx, y = cy;
         }
     }
     original(ctx, x, y, z);

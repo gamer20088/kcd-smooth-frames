@@ -215,6 +215,11 @@ int main(int argc, char** argv) {
         one(Menu, overlay::Page::Display, on, W, H, "menu, Display");
         one(Menu, overlay::Page::Advanced, on, W, H, "menu, Advanced");
         one(Menu, overlay::Page::FrameGen, on, W, H, "menu, Frame generation");
+        CHECK(input::status().captured, "open menu captures input");
+        // Standalone fast present with no hint or counter skips rendering entirely after closing.
+        overlay::g_menu_visible = false;
+        overlay::begin_frame();
+        CHECK(!input::status().captured, "closing releases input even without another overlay draw");
         one(Counter, overlay::Page::Display, on, W, H, "frame counter");
         one(Hint, overlay::Page::Display, on, W, H, "start hint");
     }

@@ -17,11 +17,16 @@ std::string g_text;
 FILETIME g_time{};
 bool g_backed_up;
 
+bool complete_object(const std::string& t);
+
 bool load_locked() {
     WIN32_FILE_ATTRIBUTE_DATA a{};
     if (g_path.empty() || !GetFileAttributesExW(g_path.c_str(), GetFileExInfoStandard, &a))
         return false;
-    if (!g_text.empty() && CompareFileTime(&a.ftLastWriteTime, &g_time) == 0)
+    // A normal settings file is a few KiB. Bound the allocation before reading a damaged file.
+    if (a.nFileSizeHigh || !a.nFileSizeLow || a.nFileSizeLow > 1024 * 1024)
+        return false;
+    if (g_text.size() == a.nFileSizeLow && CompareFileTime(&a.ftLastWriteTime, &g_time) == 0)
         return true;
     HANDLE h = CreateFileW(g_path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, 0, nullptr);
@@ -31,16 +36,15 @@ bool load_locked() {
     DWORD n = 0;
     const BOOL ok = ReadFile(h, text.data(), a.nFileSizeLow, &n, nullptr);
     CloseHandle(h);
-    if (!ok)
+    if (!ok || n != text.size() || !complete_object(text))
         return false;
-    text.resize(n);
     g_text.swap(text);
     g_time = a.ftLastWriteTime;
     return true;
 }
 
 // Skips whitespace and // or /* */ comments from i.
-size_t skip(const std::string& t, size_t i) {
+size_t skip(const std::string& t, size_t i, bool* unfinished = nullptr) {
     for (;;) {
         while (i < t.size() && (t[i] == ' ' || t[i] == '\t' || t[i] == '\r' || t[i] == '\n'))
             ++i;
@@ -49,6 +53,8 @@ size_t skip(const std::string& t, size_t i) {
                 ++i;
         } else if (i + 1 < t.size() && t[i] == '/' && t[i + 1] == '*') {
             const size_t e = t.find("*/", i + 2);
+            if (unfinished && e == std::string::npos)
+                *unfinished = true;
             i = e == std::string::npos ? t.size() : e + 2;
         } else {
             return i;
@@ -64,6 +70,32 @@ size_t string_end(const std::string& t, size_t i) {  // t[i] == '"'; returns ind
             return i + 1;
     }
     return t.size();
+}
+
+// A member may be readable while Encore is still writing the rest of the file.
+// Check the enclosing structure once per reload, ignoring quoted delimiters and comments.
+bool complete_object(const std::string& t) {
+    size_t i = skip(t, t.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0);
+    if (i == t.size() || t[i] != '{')
+        return false;
+    std::string closing;
+    while ((i = skip(t, i)) < t.size()) {
+        const char c = t[i++];
+        if (c == '"')
+            i = string_end(t, i - 1);
+        else if (c == '{' || c == '[')
+            closing.push_back(c == '{' ? '}' : ']');
+        else if (c == '}' || c == ']') {
+            if (closing.back() != c)
+                return false;
+            closing.pop_back();
+            if (closing.empty()) {
+                bool unfinished = false;
+                return skip(t, i, &unfinished) == t.size() && !unfinished;
+            }
+        }
+    }
+    return false;
 }
 
 // Finds member `key` of the object whose '{' is at `open`. Sets [vb, ve) to its value token. False if absent.

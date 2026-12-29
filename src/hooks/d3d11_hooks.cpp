@@ -268,6 +268,14 @@ static HRESULT STDMETHODCALLTYPE hk_create_texture2d(ID3D11Device* device, const
     return o_create_texture2d(device, desc, init, out);
 }
 
+static HRESULT created_srv(ID3D11Device* device, ID3D11Resource* res, const D3D11_SHADER_RESOURCE_VIEW_DESC* desc,
+                           ID3D11ShaderResourceView** out) {
+    const HRESULT hr = o_create_srv(device, res, desc, out);
+    if (SUCCEEDED(hr) && out && *out)
+        canary::forget_view(*out);
+    return hr;
+}
+
 static HRESULT STDMETHODCALLTYPE hk_create_srv(ID3D11Device* device, ID3D11Resource* res,
                                                const D3D11_SHADER_RESOURCE_VIEW_DESC* desc,
                                                ID3D11ShaderResourceView** out) {
@@ -277,14 +285,14 @@ static HRESULT STDMETHODCALLTYPE hk_create_srv(ID3D11Device* device, ID3D11Resou
             d.Format = f;
             d.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
             d.Texture2D.MipLevels = 1;
-            return o_create_srv(device, res, &d, out);
+            return created_srv(device, res, &d, out);
         }
     if (desc && velocity_format::view_format(res, desc->Format) != desc->Format) {
         D3D11_SHADER_RESOURCE_VIEW_DESC d = *desc;
         d.Format = velocity_format::view_format(res, desc->Format);
-        return o_create_srv(device, res, &d, out);
+        return created_srv(device, res, &d, out);
     }
-    return o_create_srv(device, res, desc, out);
+    return created_srv(device, res, desc, out);
 }
 
 static HRESULT STDMETHODCALLTYPE hk_create_rtv(ID3D11Device* device, ID3D11Resource* res,

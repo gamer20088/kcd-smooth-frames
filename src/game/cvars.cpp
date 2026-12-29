@@ -58,9 +58,13 @@ template <class F> F vfn(void* obj, size_t index) { return reinterpret_cast<F>((
 
 }  // namespace
 
-void set_window(HWND hwnd) { g_window = hwnd; }
+void set_window(HWND hwnd) {
+    std::lock_guard lock(g_m);
+    g_window = hwnd;
+}
 
 bool set_int(const char* name, int value) {
+    HWND window;
     {
         std::lock_guard lock(g_m);
         if (g_state < 0)
@@ -73,9 +77,10 @@ bool set_int(const char* name, int value) {
             }
         if (name)
             g_writes.emplace_back(name, value);
+        window = g_window;
     }
-    if (g_window)
-        PostMessageW(g_window, WM_NULL, 0, 0);  // wake the main thread's message loop
+    if (window)
+        PostMessageW(window, WM_NULL, 0, 0);  // wake the main thread's message loop
     return true;
 }
 
@@ -103,16 +108,21 @@ int pending() {
 }
 
 void run_main_thread() {
+    void* con;
     std::vector<std::pair<std::string, int>> writes;
     std::vector<std::string> lookups;
     {
         std::lock_guard lock(g_m);
         if (g_writes.empty() && g_lookups.empty())
             return;
+        // Protect the build check (g_state) with the same lock as set_int. Leave requests queued
+        // while the known engine is initializing, so a newer request can still replace them.
+        con = console();
+        if (!con && g_state >= 0)
+            return;
         writes.swap(g_writes);
         lookups.swap(g_lookups);
     }
-    void* con = console();
     if (!con)
         return;
     auto lookup = [&](const std::string& n) -> void* {

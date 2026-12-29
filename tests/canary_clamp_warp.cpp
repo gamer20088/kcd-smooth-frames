@@ -8,7 +8,7 @@
 //
 // x64 developer prompt, from build\test:
 //   cl /nologo /W4 /std:c++20 /EHsc /MT /DNOMINMAX /DWIN32_LEAN_AND_MEAN /I..\..\src ..\..\tests\canary_clamp_warp.cpp
-//      /Fe:canary_clamp_warp.exe /link d3d11.lib d3dcompiler.lib
+//      ..\..\src\renderer\state_backup.cpp /Fe:canary_clamp_warp.exe /link d3d11.lib d3dcompiler.lib
 #include "../src/renderer/canary.cpp"
 
 #include <cstdarg>
@@ -123,9 +123,11 @@ static void rules(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
     kc::game::t_native = {640, 360};
     const UINT W = 640, H = 360, sw = 320, sh = 180, bx = sw + kc::canary::kNearBand, by = sh + kc::canary::kNearBand;
     g_sw[0] = sw, g_sh[0] = sh;
-    ID3D11Texture2D* t = tex(dev, W, H, 1, DXGI_FORMAT_R8G8B8A8_UNORM);
+    ID3D11Texture2D* t = tex(dev, W, H, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS);
     ID3D11ShaderResourceView* v = nullptr;
-    dev->CreateShaderResourceView(t, nullptr, &v);
+    D3D11_SHADER_RESOURCE_VIEW_DESC vd{DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_SRV_DIMENSION_TEXTURE2D};
+    vd.Texture2D.MipLevels = 1;
+    dev->CreateShaderResourceView(t, &vd, &v);
     ctx->PSSetShaderResources(0, 1, &v);
     // wide: the band that must hold the edge (0: none). beyond: what must be outside it.
     const auto check = [&](const char* name, UINT x1, UINT y1, uint32_t beyond) {
@@ -163,10 +165,168 @@ static void rules(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
     check("the vertex shader reads it too: full", W, H, 0);
     ID3D11ShaderResourceView* none = nullptr;
     ctx->VSSetShaderResources(0, 1, &none);
+    frame();
+    ctx->PSSetShaderResources(0, 1, &none);
+    ctx->PSSetShaderResources(27, 1, &v);
+    kc::canary::before_draw(ctx, draw_fn, 0, 0x0c00003f, 0x5bdcfb79);
+    check("sparse material: GI at t27 keeps its narrow rule", bx, by, 0xDEADBEEF);
+    ctx->VSSetShaderResources(31, 1, &v);
+    kc::canary::before_draw(ctx, draw_fn, 0x80000001, 0x0c00003f, 0x5bdcfb79);
+    check("sparse vertex read at t31 widens the band", W, H, 0);
+    ctx->VSSetShaderResources(31, 1, &none);
+    ctx->PSSetShaderResources(27, 1, &none);
+    ctx->PSSetShaderResources(0, 1, &v);
+    frame();
+    // Lighting t6 requests the narrow band, t7 widens that same job to the full texture.
+    ID3D11ShaderResourceView* pair[] = {v, v};
+    ctx->CSSetShaderResources(6, 2, pair);
+    const auto temps = kc::canary::g_clamp.temps.size();
+    kc::canary::before_dispatch(ctx, draw_fn, 3u << 6, 0x2a2a242e);
+    check("lighting alias: full", W, H, 0);
+    const auto& stats = kc::canary::g_consumers.at({0x2a2a242e, true});
+    CHECK(stats.fills == 1 && fabs(stats.mpx * 1e6 - (W * H - sw * sh)) < 0.5,
+          "lighting alias: expected one full fill, got %llu fills %.6f Mpx", stats.fills, stats.mpx);
+    CHECK(kc::canary::g_clamp.temps.size() == temps, "lighting alias allocated a second scratch pair");
+    frame();
+    vd.Format = DXGI_FORMAT_R8G8B8A8_UINT;
+    ID3D11ShaderResourceView* integer = nullptr;
+    CHECK(SUCCEEDED(dev->CreateShaderResourceView(t, &vd, &integer)), "integer view");
+    ctx->PSSetShaderResources(0, 1, &integer);
+    kc::canary::before_draw(ctx, draw_fn, 0, 1, kOther);
+    check("integer view stays untouched", sw, sh, 0xDEADBEEF);
+    ctx->PSSetShaderResources(0, 1, &v);
+    kc::canary::before_draw(ctx, draw_fn, 0, 1, kNearPs);
+    check("UNORM after integer", bx, by, 0xDEADBEEF);
+    if (integer) integer->Release();
+    v->Release();
+    t->Release();
     kc::game::t_native = native;
 }
 
+// Reuse one device and one lighting input per output size across live quality changes.
+static void resize_lighting(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
+    using namespace kc;
+    ctx->ClearState();
+    struct Size { UINT w, h; };
+    for (auto [w, h] : {Size{1920, 1080}, Size{3840, 2160}, Size{3440, 1440}, Size{1919, 1079}}) {
+        game::t_native = {float(w), float(h)};
+        auto* t = tex(dev, w, h, 1, DXGI_FORMAT_R8G8B8A8_UNORM);
+        ID3D11ShaderResourceView* v = nullptr;
+        dev->CreateShaderResourceView(t, nullptr, &v);
+        ctx->CSSetShaderResources(6, 1, &v);
+        for (float scale : {2.f / 3, .58f, 1.f, .5f, 1.f / 3}) {
+            const UINT sw = UINT(w * scale), sh = UINT(h * scale);
+            game::t_scale = {float(sw) / w, float(sh) / h};
+            canary::on_taa_draw();
+            canary::on_present();
+            const auto pixel = [](UINT x, UINT y) { return 0xff000000u | (y << 12) | x; };
+            std::vector<uint32_t> data(size_t(w) * h, 0xdeadbeef);
+            for (UINT y = 0; y < sh; ++y)
+                for (UINT x = 0; x < sw; ++x)
+                    data[y * w + x] = pixel(x, y);
+            ctx->UpdateSubresource(t, 0, nullptr, data.data(), w * 4, 0);
+            canary::before_dispatch(ctx, draw_fn, 1u << 6, 0x2a2a242e);
+            const auto result = read(dev, ctx, t, 0);
+            int bad = 0;
+            for (UINT y = 0; y < h; ++y)
+                for (UINT x = 0; x < w; ++x) {
+                    const auto want = x < sw + 64 && y < sh + 64
+                                          ? pixel(std::min(x, sw - 1), std::min(y, sh - 1)) : 0xdeadbeef;
+                    bad += result[y * w + x] != want;
+                }
+            CHECK(!bad, "%ux%u at %ux%u: %d wrong lighting texels", w, h, sw, sh, bad);
+            CHECK(canary::g_clamp.temps.size() == 1, "%ux%u: %zu scratch pairs retained", w, h,
+                  canary::g_clamp.temps.size());
+        }
+        ctx->ClearState();
+        v->Release();
+        t->Release();
+    }
+}
+
+// Queue two mips at the cache limit without submitting a potentially dangling RTV to D3D.
+static void cache_boundary(ID3D11Device* dev) {
+    using namespace kc::canary;
+    flush_views();
+    auto* t = tex(dev, 64, 36, 2, DXGI_FORMAT_R8G8B8A8_UNORM);
+    D3D11_TEXTURE2D_DESC td;
+    t->GetDesc(&td);
+    for (UINT i = 0; i < 256; ++i) {
+        auto* other = tex(dev, 1, 1, 1, td.Format);
+        view_for(dev, other, td.Format, 0, false);
+        other->Release();
+    }
+    std::vector<ClampFill::Job> jobs;
+    for (UINT m = 0; m < 2; ++m) {
+        ClampFill::Job j{};
+        CHECK(make_job(dev, t, td, td.Format, m, 64 >> m, 36 >> m, 32 >> m, 18 >> m, false, false, jobs, &j),
+              "queue mip %u", m);
+        jobs.push_back(j);
+    }
+    for (const auto& j : jobs)
+        CHECK(g_views.contains({t, j.mip, td.Format}), "cache released queued mip %u", j.mip);
+    flush_views();
+    t->Release();
+}
+
+// Model an aligned pool of material views. Only compare identities, never dereference.
+static void material_cache() {
+    using namespace kc::canary;
+    const auto view = [](uintptr_t i) {
+        return reinterpret_cast<ID3D11ShaderResourceView*>(0x1000000 + 256 * i);
+    };
+    for (UINT i = 0; i < 2000; ++i)
+        not_screen_slot(view(i)) = view(i);
+    unsigned hits = 0;
+    for (UINT i = 0; i < 2000; ++i)
+        hits += is_material(view(i));
+    CHECK(hits >= 1800, "material cache kept %u of 2000 identities", hits);
+    forget_view(view(5));
+    CHECK(!is_material(view(5)) && is_material(view(6)), "a new view keeps its freed predecessor's entry");
+    for (UINT i = 0; i < 64; ++i)
+        forget_materials(i * std::size(g_not_screen) / 64, std::size(g_not_screen) / 64);
+    hits = 0;
+    for (UINT i = 0; i < 2000; ++i)
+        hits += is_material(view(i));
+    CHECK(!hits, "%u entries survive a full round of the recheck", hits);
+}
+
+// A material is looked at once, not once a frame; a screen texture whose view reuses a material's address is filled.
+static void material_memory(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
+    using namespace kc::canary;
+    ID3D11Texture2D *mt = tex(dev, 16, 16, 1, DXGI_FORMAT_R8G8B8A8_UNORM), *st = tex(dev, 64, 36, 1, DXGI_FORMAT_R8G8B8A8_UNORM);
+    ID3D11ShaderResourceView *m = nullptr, *none = nullptr;
+    dev->CreateShaderResourceView(mt, nullptr, &m);
+    const auto next_frame = [] { on_taa_draw(), on_present(); };
+    next_frame();
+    ctx->PSSetShaderResources(0, 1, &m);
+    unsigned looked = 0;
+    for (int f = 0; f < 64; ++f) {
+        before_draw(ctx, draw_fn, 0, 1);
+        looked += g_inputs.contains(m);
+        next_frame();
+    }
+    CHECK(looked >= 1 && looked <= 3, "material looked up in %u of 64 frames", looked);
+    before_draw(ctx, draw_fn, 0, 1);
+    next_frame();
+    ctx->PSSetShaderResources(0, 1, &none);
+    ctx->Flush();
+    CHECK(m->Release() == 0, "the clamp keeps a reference on a material view");
+    ID3D11ShaderResourceView* s = nullptr;
+    dev->CreateShaderResourceView(st, nullptr, &s);
+    not_screen_slot(s) = s;  // as left behind by a freed material view at this address
+    forget_view(s);
+    ctx->PSSetShaderResources(0, 1, &s);
+    before_draw(ctx, draw_fn, 0, 1);
+    CHECK(g_frame.fills == 1, "screen texture at a freed material's address: %u fills", g_frame.fills);
+    ctx->PSSetShaderResources(0, 1, &none);
+    next_frame();
+    s->Release(), mt->Release(), st->Release();
+}
+
 int main() {
+    material_cache();
+
     ID3D11Device* dev = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
     if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev,
@@ -279,6 +439,9 @@ int main() {
     CHECK(it != kc::canary::g_consumers.end() && it->second.fills == 4, "consumer statistics");
 
     rules(dev, ctx);
+    resize_lighting(dev, ctx);
+    material_memory(dev, ctx);
+    cache_boundary(dev);
     printf(g_fail ? "canary_clamp_warp: %d FAILED\n" : "canary_clamp_warp: all checks passed (shared backup, 4 fills, "
                                                        "mip chain, state restored)\n",
            g_fail);

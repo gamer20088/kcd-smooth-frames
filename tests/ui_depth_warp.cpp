@@ -251,6 +251,79 @@ int wmain(int argc, wchar_t **argv) {
                 ((x / 2 == 1 && y / 2 == 0) ? colours[y * 6 + x] : menu_green);
     check(composition_ok, "textured menu preserves the enlarged silhouette, not the small one");
     check(read(dev.Get(), ctx.Get(), depth.Get()) == initial, "bitmap draw leaves engine depth unchanged");
+    // The map stays loaded under the inventory: cut out by a mask in the stencil buffer and drawn with a shader that
+    // blends two textures. It must stay behind the character too, and the mask must still cut it.
+    {
+        ctx->UpdateSubresource(colour.Get(), 0, nullptr, colours.data(), 6 * 4, 0);
+        const char two_source[] =
+            R"(cbuffer PER_BATCH:register(b0){row_major float2x4 cBitmapColorTransform;float cPremultiplyAlpha;};Texture2D texMap0:register(t0);Texture2D texMap1:register(t1);SamplerState s0:register(s0);SamplerState s1:register(s1);float4 main(float4 pos:SV_Position,float4 c:COLOR0):SV_Target{float4 t=lerp(texMap1.Sample(s1,0.5),texMap0.Sample(s0,0.5),c.b)*cBitmapColorTransform[0]+cBitmapColorTransform[1];return cPremultiplyAlpha!=0?t*t.w:t;})";
+        ComPtr<ID3DBlob> two_code;
+        check(SUCCEEDED(D3DCompile(two_source, sizeof(two_source) - 1, nullptr, nullptr, nullptr, "main", "ps_5_0",
+                                   D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &two_code, &error)), "two-texture shader compile");
+        ComPtr<ID3D11PixelShader> two_ps;
+        check(SUCCEEDED(dev->CreatePixelShader(two_code->GetBufferPointer(), two_code->GetBufferSize(), nullptr,
+                                               &two_ps)), "two-texture shader create");
+        kc::ui_depth::on_create_ps(two_code->GetBufferPointer(), two_code->GetBufferSize(), two_ps.Get());
+        ID3D11ShaderResourceView *two_srvs[] = {menu_srv, menu_srv};
+        ID3D11SamplerState *two_samplers[] = {menu_sampler, menu_sampler};
+        ctx->PSSetShaderResources(0, 2, two_srvs);
+        ctx->PSSetSamplers(0, 2, two_samplers);
+        // The game's own states: write the mask (always, replace), then draw where the stencil equals it.
+        D3D11_DEPTH_STENCIL_DESC md = ds;
+        md.StencilEnable = TRUE;
+        md.StencilReadMask = 0x7f;
+        md.StencilWriteMask = 0xff;
+        md.FrontFace = {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_REPLACE, D3D11_COMPARISON_ALWAYS};
+        md.BackFace = md.FrontFace;
+        ComPtr<ID3D11DepthStencilState> mask_write, mask_test;
+        check(SUCCEEDED(dev->CreateDepthStencilState(&md, &mask_write)), "mask write state");
+        md.FrontFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
+        md.FrontFace.StencilFunc = D3D11_COMPARISON_EQUAL;
+        md.BackFace = md.FrontFace;
+        check(SUCCEEDED(dev->CreateDepthStencilState(&md, &mask_test)), "mask test state");
+        D3D11_BLEND_DESC bd{};
+        ComPtr<ID3D11BlendState> no_colour;
+        check(SUCCEEDED(dev->CreateBlendState(&bd, &no_colour)), "mask blend state");
+        D3D11_RASTERIZER_DESC rd{};
+        rd.FillMode = D3D11_FILL_SOLID;
+        rd.CullMode = D3D11_CULL_NONE;
+        rd.DepthClipEnable = TRUE;
+        rd.ScissorEnable = TRUE;
+        ComPtr<ID3D11RasterizerState> scissor;
+        check(SUCCEEDED(dev->CreateRasterizerState(&rd, &scissor)), "mask shape state");
+        const auto draw = [&](ID3D11PixelShader *shader, ID3D11DepthStencilState *dss, UINT stencil_ref) {
+            ctx->PSSetShader(shader, nullptr, 0);
+            ctx->OMSetDepthStencilState(dss, stencil_ref);
+            kc::ui_depth::DrawState scope;
+            kc::ui_depth::before_draw(ctx.Get(), shader, scope);
+            ctx->Draw(3, 0);
+            kc::ui_depth::after_draw(ctx.Get(), scope);
+        };
+        kc::ui_depth::after_taa(3, 2, 6, 4);
+        ctx->OMSetBlendState(no_colour.Get(), nullptr, ~0u);
+        draw(ps.Get(), mask_write.Get(), 0);  // the game clears a mask by drawing 0 everywhere
+        const D3D11_RECT shape = {0, 0, 6, 3};
+        ctx->RSSetState(scissor.Get());
+        ctx->RSSetScissorRects(1, &shape);
+        draw(ps.Get(), mask_write.Get(), 1);
+        ctx->RSSetState(nullptr);
+        ctx->OMSetBlendState(nullptr, nullptr, ~0u);
+        draw(two_ps.Get(), mask_test.Get(), 1);
+        const auto masked = read(dev.Get(), ctx.Get(), colour.Get());
+        bool behind = true, cut = true;
+        for (unsigned y = 0; y < 4; ++y)
+            for (unsigned x = 0; x < 6; ++x) {
+                const bool figure = x / 2 == 1 && y / 2 == 0;
+                if (y == 3)
+                    cut &= masked[y * 6 + x] == colours[y * 6 + x];
+                else
+                    behind &= masked[y * 6 + x] == (figure ? colours[y * 6 + x] : menu_green);
+            }
+        check(behind, "masked two-texture draw stays behind the enlarged silhouette");
+        check(cut, "the mask still cuts the draw");
+        check(read(dev.Get(), ctx.Get(), depth.Get()) == initial, "masked draws leave engine depth and stencil unchanged");
+        ctx->OMSetDepthStencilState(state.Get(), 9);
+    }
     ctx->UpdateSubresource(colour.Get(), 0, nullptr, colours.data(), 6 * 4, 0);
     ctx->PSSetShader(ps.Get(), nullptr, 0);
     dv.Flags = D3D11_DSV_READ_ONLY_DEPTH | D3D11_DSV_READ_ONLY_STENCIL;
@@ -263,9 +336,10 @@ int wmain(int argc, wchar_t **argv) {
           "private DSV retains read-only depth and stencil flags");
     dv.Flags = 0;
     ctx->OMSetRenderTargets(1, &rt, dsv.Get());
+    const auto before_native = kc::ui_depth::corrected_frames();
     kc::ui_depth::after_taa(6, 4, 6, 4);
     auto native_depth = correct(ctx.Get(), ps.Get());
-    check(kc::ui_depth::corrected_frames() == 1 && native_depth.Get() == depth.Get() &&
+    check(kc::ui_depth::corrected_frames() == before_native && native_depth.Get() == depth.Get() &&
               read(dev.Get(), ctx.Get(), depth.Get()) == initial,
           "100 percent mode bypasses correction");
     for (UINT render_size : {8u, 7u, 6u, 4u}) {

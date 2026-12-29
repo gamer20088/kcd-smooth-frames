@@ -1,5 +1,5 @@
 #pragma once
-#include <d3d11.h>
+#include <d3d11_1.h>
 
 // Saves and restores the D3D11 immediate-context state our passes and NGX can touch, by plain Get/Set calls.
 //
@@ -39,7 +39,10 @@ private:
     ID3D11GeometryShader* gs_ = nullptr;
     ID3D11HullShader* hs_ = nullptr;
     ID3D11DomainShader* ds_ = nullptr;
+    // Internal outputs can implicitly unbind reads even on stages we never draw with.
+    ID3D11ShaderResourceView *gs_srv_[kSrv], *hs_srv_[kSrv], *ds_srv_[kSrv];
     ID3D11UnorderedAccessView* cs_uav_[D3D11_1_UAV_SLOT_COUNT] = {};
+    ID3D11UnorderedAccessView* om_uav_[D3D11_1_UAV_SLOT_COUNT] = {};
 
     ID3D11InputLayout* layout_ = nullptr;
     D3D11_PRIMITIVE_TOPOLOGY topology_ = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
