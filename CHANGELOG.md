@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.5.2
+
+**A bit faster with DLSS.**
+
+- **Less wasted work below full resolution.** The game always calculated its main lighting for the whole screen, even
+  when DLSS drew a smaller picture. It now covers only the picture DLSS uses.
+- **Cheaper edge repair.** The mod mends the picture's edge for the game's effects when DLSS is on. It now mends only as
+  much as each effect needs, and all at once.
+
+In a test on an RTX 3080 Ti at 1440p with DLSS Quality, these two steps took about 0.8 ms less per frame, out of about
+9.4 ms. Your gain depends on your card and the scene. DLAA was never affected, so its speed stays the same.
+
+Tested in play in one place (Rattay castle) at all four DLSS levels. HDR wasn't tested again; its code hasn't changed.
+
 ## v2.5.1
 
 **Fixes, less input delay and a shorter menu.**

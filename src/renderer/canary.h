@@ -26,6 +26,7 @@
 // last column / row replicated (a band of clamp_band x the texture size beyond the edge), so taps past the
 // right/bottom edge (blurs: bloom, DOF, SSDO, ...) read what a clamp sampler gives at the texture border at
 // 100% instead of stale texels. Colour targets only (depth-stencil textures are left alone).
+// clamp_rules.h narrows the band, or skips the fill, for passes known to read only close to or at their own pixel.
 namespace kc::canary {
 
 enum class Fill { Mixed = 0, Inverse = 1, NaN = 2 };

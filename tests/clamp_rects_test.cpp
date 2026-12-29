@@ -5,9 +5,28 @@
 #include <vector>
 
 #include "renderer/clamp_rects.h"
+#include "renderer/screen_size_fix.h"
+
+// The main lighting's tiles: enough for the engine's whole-pixel viewport, never a whole spare tile, and hands off when
+// the dispatch is not the full size's or the scale is 1.
+static int tiles() {
+    using kc::screen_size_fix::tiled_groups;
+    int fail = 0;
+    for (UINT size = 480; size <= 4320; ++size)
+        for (float s : {2.0f / 3, 0.58f, 0.5f, 1.0f / 3}) {
+            const UINT px = UINT(float(size) * s), full = (size + 7) / 8;  // the engine's viewport
+            const float scale = float(px) / float(size);
+            const UINT n = tiled_groups(full, float(size), scale);
+            fail += n * 8 < px || (n - 1) * 8 >= px || n > full;
+            fail += tiled_groups(full, float(size), 1.0f) != full || tiled_groups(full + 1, float(size), scale) != full + 1;
+        }
+    fail += tiled_groups(320, 2560, 1704.0f / 2560) != 213 || tiled_groups(180, 1440, 960.0f / 1440) != 120;
+    printf(fail ? "lighting tiles: %d FAILED\n" : "lighting tiles: all checks passed\n", fail);
+    return fail;
+}
 
 int main() {
-    int fail = 0;
+    int fail = tiles();
     long long cases = 0, saved = 0, total = 0;
     for (UINT mw = 1; mw <= 24; ++mw)
         for (UINT mh = 1; mh <= 18; ++mh)

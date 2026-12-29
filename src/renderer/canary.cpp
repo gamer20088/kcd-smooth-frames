@@ -1,5 +1,6 @@
 #include "renderer/canary.h"
 #include "renderer/clamp_rects.h"
+#include "renderer/clamp_rules.h"
 
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
@@ -37,7 +38,8 @@ static void log_consumers();  // per-consumer fill statistics (defined with fill
 static game::Vec2 g_native;
 
 // (texture, mip) filled since it was last bound for writing, this frame.
-static std::unordered_set<uint64_t> g_filled;
+// Value: the Need the fill covers.
+static std::unordered_map<uint64_t, uint8_t> g_filled;
 static std::unordered_set<void*> g_textures;
 // Descriptors are immutable. Hold references so a released view address cannot
 // identify a different input later in the frame. Writes still invalidate g_filled.
@@ -426,8 +428,17 @@ struct ClampFill {
     ID3D11PixelShader* ps = nullptr;
     ID3D11Buffer* params = nullptr;
     ID3D11RasterizerState* scissor = nullptr;
-    // (texture format, view format, w, h) -> temps; nullptr pair: failed.
-    std::map<std::tuple<DXGI_FORMAT, DXGI_FORMAT, UINT, UINT>, Temp> temps;
+    // (texture format, view format, w, h, use within one batch) -> temps; nullptr pair: failed.
+    std::map<std::tuple<DXGI_FORMAT, DXGI_FORMAT, UINT, UINT, UINT>, Temp> temps;
+    struct Job {
+        ID3D11Resource* res;
+        D3D11_TEXTURE2D_DESC td;
+        DXGI_FORMAT view;
+        ID3D11RenderTargetView* rtv;
+        UINT mip, mw, mh, sw, sh;
+        bool bottom, near_;
+        Temp* temp;
+    };
 
     bool ensure(ID3D11Device* device) {
         if (failed)
@@ -456,8 +467,8 @@ struct ClampFill {
         return !failed;
     }
 
-    Temp* temp(ID3D11Device* device, DXGI_FORMAT format, DXGI_FORMAT view, UINT w, UINT h) {
-        auto k = std::make_tuple(format, view, w, h);
+    Temp* temp(ID3D11Device* device, DXGI_FORMAT format, DXGI_FORMAT view, UINT w, UINT h, UINT use) {
+        auto k = std::make_tuple(format, view, w, h, use);
         auto it = temps.find(k);
         if (it != temps.end())
             return it->second.col ? &it->second : nullptr;
@@ -486,37 +497,36 @@ struct ClampFill {
         return &t;
     }
 
-    bool run(ID3D11DeviceContext* ctx, ID3D11Device* device, ID3D11Resource* res, const D3D11_TEXTURE2D_DESC& td,
-             DXGI_FORMAT view, ID3D11RenderTargetView* rtv, UINT mip, UINT mw, UINT mh, UINT sw, UINT sh,
-             DrawFn draw, bool bottom, std::optional<PaddingStateBackup>& shared) {
-        if (sw == 0 || sh == 0 || !ensure(device))
-            return false;
-        Temp* t = temp(device, td.Format, view, UINT(g_native.x), UINT(g_native.y));
-        if (!t)
-            return false;
-        // A previous fill of this draw left its target bound (possibly another mip of this texture): unbind it
-        // before reading the edge, as the engine's own state did not have it bound.
-        if (shared)
-            ctx->OMSetRenderTargets(0, nullptr, nullptr);
-        const UINT sub = D3D11CalcSubresource(mip, 0, td.MipLevels);
-        const UINT top = bottom ? mh - sh : 0;
-        const UINT edge = bottom ? top : sh - 1;
-        D3D11_BOX col = {sw - 1, top, 0, sw, top + sh, 1}, row = {0, edge, 0, sw, edge + 1, 1};
-        ctx->CopySubresourceRegion(t->col, 0, 0, 0, 0, res, sub, &col);
-        ctx->CopySubresourceRegion(t->row, 0, 0, 0, 0, res, sub, &row);
-        const UINT p[4] = {sw, sh, top, 0};
-        ctx->UpdateSubresource(params, 0, nullptr, p, 0, 0);
+    // The edge column and row of one job go to its temps. No fill target may be bound: it could be another mip of res.
+    void copy(ID3D11DeviceContext* ctx, const Job& j) {
+        const UINT sub = D3D11CalcSubresource(j.mip, 0, j.td.MipLevels);
+        const UINT top = j.bottom ? j.mh - j.sh : 0;
+        const UINT edge = j.bottom ? top : j.sh - 1;
+        D3D11_BOX col = {j.sw - 1, top, 0, j.sw, top + j.sh, 1}, row = {0, edge, 0, j.sw, edge + 1, 1};
+        ctx->CopySubresourceRegion(j.temp->col, 0, 0, 0, 0, j.res, sub, &col);
+        ctx->CopySubresourceRegion(j.temp->row, 0, 0, 0, 0, j.res, sub, &row);
+    }
+
+    static void band(const Job& j, UINT* bx, UINT* by) {
         const float band = g_settings.clamp_band > 0 ? g_settings.clamp_band : 1.0f;
-        const UINT bx = std::min(mw, sw + 4 + UINT(ceilf(float(mw) * band)));
-        const UINT by = std::min(mh, sh + 4 + UINT(ceilf(float(mh) * band)));
+        *bx = std::min(j.mw, j.near_ ? j.sw + kNearBand : j.sw + 4 + UINT(ceilf(float(j.mw) * band)));
+        *by = std::min(j.mh, j.near_ ? j.sh + kNearBand : j.sh + 4 + UINT(ceilf(float(j.mh) * band)));
+    }
+
+    void draw_job(ID3D11DeviceContext* ctx, ID3D11Device* device, const Job& j, DrawFn draw,
+                  std::optional<PaddingStateBackup>& shared) {
+        UINT bx, by;
+        band(j, &bx, &by);
         // Two draws, one scissor each (a single viewport only uses scissor slot 0): the band right of the sub-rect
         // (full band height) and the band below or above it (sub-rect width). Together they cover exactly the band
         // minus the sub-rect, so no pixel shader runs inside the valid region (it would only discard there); the
         // written pixels and values are the same as with one rectangle over the whole band.
         D3D11_RECT rects[2];
-        const UINT nrect = clamp_rects(mh, sw, sh, bx, by, bottom, rects);
+        const UINT nrect = clamp_rects(j.mh, j.sw, j.sh, bx, by, j.bottom, rects);
         if (!nrect)
-            return true;
+            return;
+        const UINT p[4] = {j.sw, j.sh, j.bottom ? j.mh - j.sh : 0, 0};
+        ctx->UpdateSubresource(params, 0, nullptr, p, 0, 0);
         // One engine-state backup per engine draw/dispatch (fill_inputs owns it and restores after the last fill):
         // the first fill saves the engine's state and sets the fixed pipeline; later fills of the same draw only
         // change what differs per texture. Was a full save/restore (~100 Get/Set calls) per fill.
@@ -535,16 +545,25 @@ struct ClampFill {
             ctx->PSSetShader(ps, nullptr, 0);
             ctx->PSSetConstantBuffers(0, 1, &params);
         }
-        ctx->OMSetRenderTargets(1, &rtv, nullptr);
-        D3D11_VIEWPORT vp = {0, 0, float(mw), float(mh), 0, 1};
+        ctx->OMSetRenderTargets(1, &j.rtv, nullptr);
+        D3D11_VIEWPORT vp = {0, 0, float(j.mw), float(j.mh), 0, 1};
         ctx->RSSetViewports(1, &vp);
-        ctx->PSSetShaderResources(0, 2, t->srv);
+        ctx->PSSetShaderResources(0, 2, j.temp->srv);
         for (UINT i = 0; i < nrect; ++i) {
             ctx->RSSetScissorRects(1, &rects[i]);
             draw(ctx, 3, 0);
             g_frame.clamp_mpx += float(rects[i].right - rects[i].left) * float(rects[i].bottom - rects[i].top) * 1e-6f;
         }
-        return true;
+    }
+
+    // All fills of one engine draw: every copy, then every draw, so the GPU changes between copying and
+    // drawing once and not once per texture.
+    void run(ID3D11DeviceContext* ctx, ID3D11Device* device, std::vector<Job>& jobs, DrawFn draw,
+             std::optional<PaddingStateBackup>& shared) {
+        for (const Job& j : jobs)
+            copy(ctx, j);
+        for (const Job& j : jobs)
+            draw_job(ctx, device, j, draw, shared);
     }
 };
 
@@ -612,10 +631,29 @@ static ID3D11DeviceContext1* ctx1(ID3D11DeviceContext* ctx, ID3D11Device* device
     return g_ctx1;
 }
 
+// The clamp's job for mip `mip` of res. False if it cannot be filled (depth, integer format, no render target).
+static bool make_job(ID3D11Device* device, ID3D11Resource* res, const D3D11_TEXTURE2D_DESC& td, DXGI_FORMAT format,
+                     UINT mip, UINT mw, UINT mh, UINT sw, UINT sh, bool bottom, bool near_,
+                     const std::vector<ClampFill::Job>& jobs, ClampFill::Job* out) {
+    if ((td.BindFlags & D3D11_BIND_DEPTH_STENCIL) || !(td.BindFlags & D3D11_BIND_RENDER_TARGET) || !clampable(format) ||
+        !sw || !sh || !g_clamp.ensure(device))
+        return false;
+    ID3D11View* view = view_for(device, res, format, mip, false);
+    if (!view)
+        return false;
+    UINT use = 0;
+    for (const auto& j : jobs)
+        use += j.td.Format == td.Format && j.view == format;
+    ClampFill::Temp* t = g_clamp.temp(device, td.Format, format, UINT(g_native.x), UINT(g_native.y), use);
+    if (!t)
+        return false;
+    *out = {res, td, format, static_cast<ID3D11RenderTargetView*>(view), mip, mw, mh, sw, sh, bottom, near_, t};
+    return true;
+}
+
 // Fills mip `mip` (mw x mh) of res outside its sub-rect (sw x sh). False if it could not.
 static bool fill(ID3D11DeviceContext* ctx, ID3D11Device* device, ID3D11Resource* res, const D3D11_TEXTURE2D_DESC& td,
-                 DXGI_FORMAT format, UINT mip, UINT mw, UINT mh, UINT sw, UINT sh, DrawFn draw, bool bottom,
-                 std::optional<PaddingStateBackup>& shared) {
+                 DXGI_FORMAT format, UINT mip, UINT mw, UINT mh, UINT sw, UINT sh, DrawFn draw, bool bottom) {
     const Fill phase = g_status.phase;
     const bool depth = (td.BindFlags & D3D11_BIND_DEPTH_STENCIL) != 0;
     if (!depth && !(td.BindFlags & D3D11_BIND_RENDER_TARGET))
@@ -623,12 +661,6 @@ static bool fill(ID3D11DeviceContext* ctx, ID3D11Device* device, ID3D11Resource*
     ID3D11View* view = view_for(device, res, format, mip, depth);
     if (!view)
         return false;
-    if (g_status.clamping) {
-        if (depth || !clampable(format))
-            return false;
-        return g_clamp.run(ctx, device, res, td, format, static_cast<ID3D11RenderTargetView*>(view), mip, mw, mh, sw,
-                           sh, draw, bottom, shared);
-    }
     if (!depth) {
         ID3D11DeviceContext1* c1 = ctx1(ctx, device);
         if (!c1)
@@ -725,13 +757,30 @@ static void log_consumers() {
     }
 }
 
-static void fill_inputs(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* const* srvs, UINT count, DrawFn draw) {
+static void fill_inputs(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* const* srvs, UINT count, DrawFn draw,
+                        const uint16_t* where) {
     game::Vec2 d = game::current_downscale();
     if (!(d.x < 0.999f || d.y < 0.999f) || g_native.x <= 0 || g_native.y <= 0)
         return;
     ID3D11Device* device = nullptr;
     // Engine state, saved by the first edge-clamp fill of this draw and restored once after the last.
     std::optional<PaddingStateBackup> shared;
+    static std::vector<ClampFill::Job> jobs;
+    jobs.clear();
+    const auto done = [&](ID3D11Resource* res, const D3D11_TEXTURE2D_DESC& td, DXGI_FORMAT format, UINT m, UINT mw, UINT mh,
+                          UINT sw, UINT sh, float mpx) {
+        ConsumerStats& cs = g_consumers[g_consumer];
+        ++cs.fills;
+        cs.mpx += mpx;
+        if (mw * mh > cs.w * cs.h)
+            cs.w = mw, cs.h = mh, cs.format = format, cs.mip = m;
+        ++g_frame.fills;
+        if (g_textures.insert(res).second)
+            ++g_frame.textures;
+        if (g_logged.size() < 128 && g_logged.insert({td.Width, td.Height, format, m}).second)
+            logf("canary: filling %ux%u format %d mip %u (sub-rect %ux%u)%s", td.Width, td.Height, format, m, sw, sh,
+                 td.BindFlags & D3D11_BIND_DEPTH_STENCIL ? " depth" : "");
+    };
     for (UINT i = 0; i < count; ++i) {
         ID3D11ShaderResourceView* srv = srvs[i];
         if (!srv)
@@ -764,7 +813,7 @@ static void fill_inputs(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* cons
                                         [res](const auto& t) { return t.resource == res; });
         const bool bottom = layout != g_bottom_targets.end();
         if (vd.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || td.SampleDesc.Count > 1) {
-            if (g_filled.insert(key(res, 15)).second)
+            if (g_filled.insert({key(res, 15), uint8_t(2)}).second)
                 ++g_frame.skipped;
             continue;
         }
@@ -777,32 +826,48 @@ static void fill_inputs(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* cons
             const float bias = g_status.clamping ? 0.05f : -0.01f;
             const UINT sw = bottom ? std::max(1u, layout->width >> m) : UINT(g_status.clamping ? floorf(float(mw) * d.x + bias) : ceilf(float(mw) * d.x + bias));
             const UINT sh = bottom ? std::max(1u, layout->height >> m) : UINT(g_status.clamping ? floorf(float(mh) * d.y + bias) : ceilf(float(mh) * d.y + bias));
-            if ((sw >= mw && sh >= mh) || !g_filled.insert(key(res, m)).second)
+            if (sw >= mw && sh >= mh)
                 continue;
+            const Need need = g_status.clamping && !bottom
+                                  ? clamp_need(g_consumer.hash, where[i] >> 8, where[i] & 255) : Need::Full;
+            uint8_t& level = g_filled[key(res, m)];
+            if (level >= uint8_t(need))
+                continue;
+            level = uint8_t(need);
             if (!device)
                 ctx->GetDevice(&device);
-            const float mpx_before = g_frame.clamp_mpx;
-            gpu_timing::fill_begin(ctx);
-            const bool filled = fill(ctx, device, res, td, vd.Format, m, mw, mh, sw, sh, draw, bottom, shared);
-            gpu_timing::fill_end(ctx);
-            if (filled) {
-                ConsumerStats& cs = g_consumers[g_consumer];
-                ++cs.fills;
-                cs.mpx += g_frame.clamp_mpx - mpx_before;
-                if (mw * mh > cs.w * cs.h)
-                    cs.w = mw, cs.h = mh, cs.format = vd.Format, cs.mip = m;
-            }
-            if (!filled) {
-                ++g_frame.skipped;
+            if (g_status.clamping) {
+                ClampFill::Job job;
+                if (!make_job(device, res, td, vd.Format, m, mw, mh, sw, sh, bottom, need == Need::Near, jobs, &job)) {
+                    ++g_frame.skipped;
+                    continue;
+                }
+                // The same texture twice in one draw: the wider fill covers both.
+                const auto twin = std::find_if(jobs.begin(), jobs.end(), [&](const auto& j) { return j.res == res && j.mip == m; });
+                if (twin != jobs.end()) {
+                    twin->near_ = false;
+                    continue;
+                }
+                jobs.push_back(job);
+                UINT bx, by;
+                ClampFill::band(job, &bx, &by);
+                RECT rects[2];
+                float mpx = 0;
+                for (UINT r = 0, n = clamp_rects(mh, sw, sh, bx, by, bottom, rects); r < n; ++r)
+                    mpx += float(rects[r].right - rects[r].left) * float(rects[r].bottom - rects[r].top) * 1e-6f;
+                done(res, td, vd.Format, m, mw, mh, sw, sh, mpx);
                 continue;
             }
-            ++g_frame.fills;
-            if (g_textures.insert(res).second)
-                ++g_frame.textures;
-            if (g_logged.size() < 128 && g_logged.insert({td.Width, td.Height, vd.Format, m}).second)
-                logf("canary: filling %ux%u format %d mip %u (sub-rect %ux%u)%s", td.Width, td.Height, vd.Format, m,
-                     sw, sh, td.BindFlags & D3D11_BIND_DEPTH_STENCIL ? " depth" : "");
+            if (fill(ctx, device, res, td, vd.Format, m, mw, mh, sw, sh, draw, bottom))
+                done(res, td, vd.Format, m, mw, mh, sw, sh, 0);
+            else
+                ++g_frame.skipped;
         }
+    }
+    if (!jobs.empty()) {
+        gpu_timing::fill_begin(ctx);
+        g_clamp.run(ctx, device, jobs, draw, shared);
+        gpu_timing::fill_end(ctx);
     }
     shared.reset();  // restore the engine's state before its draw
     if (device)
@@ -817,30 +882,31 @@ void before_draw(ID3D11DeviceContext* ctx, DrawFn draw, uint32_t vs_slots, uint3
     constexpr UINT kSlots = 32;  // the engine binds far fewer
     ID3D11ShaderResourceView* bound[kSlots];
     ID3D11ShaderResourceView* inputs[2 * kSlots];  // declared by the shader and possibly a screen texture
+    uint16_t where[2 * kSlots];  // stage << 8 | slot
     UINT n = 0;
     // Every reference taken here is released: at once for inputs that need nothing, after the fills for the rest.
-    const auto keep = [&](UINT count, uint32_t slots) {
+    const auto keep = [&](UINT count, uint32_t slots, UINT stage) {
         for (UINT i = 0; i < count; ++i) {
             ID3D11ShaderResourceView* v = bound[i];
             if (!v)
                 continue;
             if ((slots >> i & 1) && not_screen_slot(v) != v)
-                inputs[n++] = v;
+                where[n] = uint16_t(stage << 8 | i), inputs[n++] = v;
             else
                 v->Release();
         }
     };
     if (const UINT nv = resource_slots::count(vs_slots)) {
         ctx->VSGetShaderResources(0, nv, bound);
-        keep(nv, vs_slots);
+        keep(nv, vs_slots, 0);
     }
     if (const UINT np = resource_slots::count(ps_slots)) {
         ctx->PSGetShaderResources(0, np, bound);
-        keep(np, ps_slots);
+        keep(np, ps_slots, 1);
     }
     if (!n)
         return;
-    fill_inputs(ctx, inputs, n, draw);
+    fill_inputs(ctx, inputs, n, draw, where);
     for (UINT i = 0; i < n; ++i)
         inputs[i]->Release();
 }
@@ -858,7 +924,10 @@ void before_dispatch(ID3D11DeviceContext* ctx, DrawFn draw, uint32_t cs_slots, u
         if (!(cs_slots & (uint32_t(1) << i)) && srvs[i]) {
             srvs[i]->Release(); srvs[i] = nullptr;
         }
-    fill_inputs(ctx, srvs, kSlots, draw);
+    uint16_t where[kSlots];
+    for (UINT i = 0; i < kSlots; ++i)
+        where[i] = uint16_t(2 << 8 | i);
+    fill_inputs(ctx, srvs, kSlots, draw, where);
     for (ID3D11ShaderResourceView* s : srvs)
         if (s)
             s->Release();

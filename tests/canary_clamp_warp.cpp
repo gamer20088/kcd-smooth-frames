@@ -117,6 +117,55 @@ static void check_clamped(const char* name, const std::vector<uint32_t>& v, UINT
     CHECK(bad == 0, "%s mip %u: %d texels wrong", name, mip, bad);
 }
 
+// clamp_rules.h in use: narrow band, no fill, a wider need after a narrow one.
+static void rules(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
+    const auto native = kc::game::t_native;
+    kc::game::t_native = {640, 360};
+    const UINT W = 640, H = 360, sw = 320, sh = 180, bx = sw + kc::canary::kNearBand, by = sh + kc::canary::kNearBand;
+    g_sw[0] = sw, g_sh[0] = sh;
+    ID3D11Texture2D* t = tex(dev, W, H, 1, DXGI_FORMAT_R8G8B8A8_UNORM);
+    ID3D11ShaderResourceView* v = nullptr;
+    dev->CreateShaderResourceView(t, nullptr, &v);
+    ctx->PSSetShaderResources(0, 1, &v);
+    // wide: the band that must hold the edge (0: none). beyond: what must be outside it.
+    const auto check = [&](const char* name, UINT x1, UINT y1, uint32_t beyond) {
+        const auto px = read(dev, ctx, t, 0);
+        int bad = 0;
+        for (UINT y = 0; y < H; ++y)
+            for (UINT x = 0; x < W; ++x)
+                bad += px[size_t(y) * W + x] !=
+                       (x < x1 && y < y1 ? pattern(std::min(x, sw - 1), std::min(y, sh - 1), 0) : beyond);
+        CHECK(!bad, "%s: %d texels wrong", name, bad);
+    };
+    const auto frame = [&]() {
+        kc::canary::on_taa_draw();
+        kc::canary::on_present();
+        kc::canary::on_taa_draw();
+        kc::canary::on_present();
+        upload(ctx, t, 0, 1, W, H, pattern);
+    };
+    const uint32_t kNearPs = 0xa27a34bb, kNonePs = 0x19ba4f25, kOther = 0x1234;
+    frame();
+    kc::canary::before_draw(ctx, draw_fn, 0, 1, kNonePs);
+    check("own pixel: no fill", sw, sh, 0xDEADBEEF);
+    kc::canary::before_draw(ctx, draw_fn, 0, 1, kNearPs);
+    check("near", bx, by, 0xDEADBEEF);
+    kc::canary::before_draw(ctx, draw_fn, 0, 1, kNonePs);
+    check("near, then own pixel", bx, by, 0xDEADBEEF);
+    kc::canary::before_draw(ctx, draw_fn, 0, 1, kOther);
+    check("near, then unknown shader", W, H, 0);
+    kc::canary::before_draw(ctx, draw_fn, 0, 1, kNearPs);
+    check("unknown shader, then near", W, H, 0);
+    frame();
+    kc::canary::before_draw(ctx, draw_fn, 1, 1, kNearPs);
+    ctx->VSSetShaderResources(0, 1, &v);
+    kc::canary::before_draw(ctx, draw_fn, 1, 1, kNearPs);
+    check("the vertex shader reads it too: full", W, H, 0);
+    ID3D11ShaderResourceView* none = nullptr;
+    ctx->VSSetShaderResources(0, 1, &none);
+    kc::game::t_native = native;
+}
+
 int main() {
     ID3D11Device* dev = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
@@ -221,14 +270,15 @@ int main() {
     for (UINT m = 0; m < 3; ++m)
         check_clamped("RGBA8 chain", read(dev, ctx, b, m), W >> m, H >> m, g_sw[m], g_sh[m], m, false);
 
-    // Counters: 1 + 3 fills this frame, each timed.
+    // Counters: 1 + 3 fills this frame, timed as one batch.
     kc::canary::on_present();
     CHECK(kc::canary::status().fills == 4, "4 fills (got %u)", kc::canary::status().fills);
-    CHECK(kc::gpu_timing::t_begin == 4 && kc::gpu_timing::t_end == 4, "fills timed (%d/%d)", kc::gpu_timing::t_begin,
+    CHECK(kc::gpu_timing::t_begin == 1 && kc::gpu_timing::t_end == 1, "fills timed (%d/%d)", kc::gpu_timing::t_begin,
           kc::gpu_timing::t_end);
     const auto it = kc::canary::g_consumers.find({0x1234ABCD, false});
     CHECK(it != kc::canary::g_consumers.end() && it->second.fills == 4, "consumer statistics");
 
+    rules(dev, ctx);
     printf(g_fail ? "canary_clamp_warp: %d FAILED\n" : "canary_clamp_warp: all checks passed (shared backup, 4 fills, "
                                                        "mip chain, state restored)\n",
            g_fail);

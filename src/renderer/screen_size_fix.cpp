@@ -1025,6 +1025,17 @@ void dispatch(ID3D11DeviceContext* ctx, const Shader& cs, UINT x, UINT y, UINT z
         if (b) {
             ctx->CSSetConstantBuffers(cs.cb_slot, 1, &b);
             ++g_status.ps_fixed;
+            // Only with the patched constants: the tile planes must be the sub-rect's. The shader finds its tile and its
+            // light list through ScreenSize, not through the dispatch size.
+            if (z == 1) {
+                const UINT cx = tiled_groups(x, full.x, d.x), cy = tiled_groups(y, full.y, d.y);
+                static bool logged;
+                if (!logged && (cx != x || cy != y)) {
+                    logged = true;
+                    logf("screen_size_fix: main lighting %ux%u tiles instead of %ux%u", cx, cy, x, y);
+                }
+                x = cx, y = cy;
+            }
         }
     }
     original(ctx, x, y, z);

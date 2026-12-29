@@ -1,6 +1,7 @@
 #pragma once
 #include <d3d11.h>
 
+#include <cmath>
 #include <cstdint>
 
 // Constant-buffer fixes for draws in the downscaled sub-rect path (kcd-re db/notes/20-resolution.md). For an
@@ -111,7 +112,18 @@ bool draw_bloom_source(ID3D11DeviceContext* ctx, const Shader& vs, UINT count, U
 // tile grid (ScreenSize / 8) around ProjParams too. Its GI fetch ((pixel + 0.5) / ScreenSize) is right for the
 // sub-rect, so ScreenSize stays. Fix: TR' = TL + (TR - TL) / s.x, BL' = TL + (BL - TL) / s.y, and ProjParams scaled
 // and shifted to the sub-rect's tile grid.
+// The engine dispatches the tiles of the whole target at every scale (320 x 180 groups at 1440p): below scale 1 more than
+// half of them light stale pixels nobody reads. Only the sub-rect's tiles run (tiled_groups).
 using DispatchFn = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, UINT);
+// Groups along one side: `groups` as the engine asked, or those covering size * scale pixels when the engine asked for
+// exactly the tiles of the full size.
+inline UINT tiled_groups(UINT groups, float size, float scale) {
+    if (size <= 0 || scale <= 0 || scale >= 0.999f || groups != UINT(ceilf(size / 8)))
+        return groups;
+    // The engine's viewport is size * scale in whole pixels; 0.05: float noise must not add a tile.
+    const UINT n = UINT(ceilf((size * scale - 0.05f) / 8));
+    return n < 1 ? 1 : n < groups ? n : groups;
+}
 void dispatch(ID3D11DeviceContext* ctx, const Shader& cs, UINT x, UINT y, UINT z, DispatchFn original);
 
 // Gather DOF composite draws so far (render thread). It runs before the engine's anti-aliasing resolve, so DLSS
