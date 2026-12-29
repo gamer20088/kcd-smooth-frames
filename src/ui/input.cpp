@@ -6,6 +6,8 @@
 #include <mutex>
 
 #include "core/log.h"
+#include "core/proxy.h"
+#include "ui/direct_input.h"
 
 namespace kc::input {
 
@@ -80,9 +82,11 @@ void install() {
               hook("GetCursorPos", reinterpret_cast<void*>(&hk_get_cursor_pos), &o_get_cursor_pos);
     g_status.hooked = ok;
     logf("input: cursor hooks %s", ok ? "installed" : "NOT installed");
+    direct_input::install(proxy_direct_input_create());
 }
 
 void set_captured(bool on) {
+    direct_input::set_blocked(on);
     if (!g_status.hooked || on == g_captured)
         return;
     if (on) {

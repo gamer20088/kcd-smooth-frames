@@ -18,10 +18,12 @@
 #include "core/nv_drs.h"
 #include "core/proxy.h"
 #include "core/state.h"
+#include "core/thread_freeze.h"
 #include "encore/backend.h"
 #include "encore/encore_config.h"
 #include "encore/encore_uir.h"
 #include "renderer/frame_limiter.h"
+#include "game/blur_switch.h"
 #include "game/bounced_light.h"
 #include "game/far_shadows.h"
 #include "game/smooth_world.h"
@@ -137,14 +139,13 @@ static DWORD WINAPI init_thread(LPVOID) {
     taa_dlss::settings().map_fix = config().map_fix;
     taa_dlss::settings().skip_hidden_dlaa = config().skip_hidden_dlaa;
     taa_dlss::settings().stable_menus = config().stable_menus;
-    taa_dlss::settings().dlaa_motion_blur = config().dlaa_motion_blur;
-    taa_dlss::settings().dlss_motion_blur = config().dlss_motion_blur;
     taa_dlss::settings().precise_camera = config().precise_camera;
     taa_dlss::settings().whole_strands = config().whole_strands;
     bounced_light::set_on(config().fine_bounced_light);
     velocity_format::set_enabled(config().velocity16);
     velocity_mask::set_enabled(config().velocity_cleanup);
 
+    thread_freeze::install(dir);
     if (MH_Initialize() != MH_OK) {
         logf("MH_Initialize failed");
         return 0;
@@ -160,6 +161,7 @@ static DWORD WINAPI init_thread(LPVOID) {
     g_state.game_timestamp = sym::status().module_timestamp;
     far_shadows::set_on(config().far_shadows);
     far_shadows::install(reinterpret_cast<uint8_t*>(GetModuleHandleW(L"WHGame.dll")));
+    blur_switch::install(reinterpret_cast<uint8_t*>(GetModuleHandleW(L"WHGame.dll")));
     // Before game::install_hooks: the water part compares the engine functions it calls with the stock code.
     if (config().mode && sym::status().known_build)
         smooth_world::install(reinterpret_cast<uint8_t*>(GetModuleHandleW(L"WHGame.dll")), config().smooth_grass,

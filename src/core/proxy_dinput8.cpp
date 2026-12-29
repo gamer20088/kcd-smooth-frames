@@ -28,4 +28,6 @@ bool proxy_load() {
     return true;
 }
 
+void* proxy_direct_input_create() { return reinterpret_cast<void*>(g_dinput8_procs[0]); }
+
 }  // namespace kc

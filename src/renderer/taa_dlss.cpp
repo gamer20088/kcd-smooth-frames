@@ -1,4 +1,5 @@
 #include "renderer/taa_dlss.h"
+#include "game/blur_switch.h"
 
 #include <windows.h>
 
@@ -630,6 +631,7 @@ static uint64_t g_taa_draws_seen;  // TAA draws since start (render thread)
 // Encore keeps using game vectors and treats the screen as still. Frames with a 3D scene are not touched.
 static DWORD g_render_thread;               // thread of the TAA draws
 static ID3D11DeviceContext* g_ctx;          // the immediate context of the TAA draws (AddRef'd once, kept)
+ID3D11DeviceContext* context() { return g_ctx; }
 static dlss::EvalInputs g_last_in;          // inputs of the last 3D frame
 static bool g_have_inputs;
 static bool g_taa_this_frame;
@@ -692,9 +694,7 @@ static bool g_blur_overridden;
 static int g_game_blur;
 
 bool motion_blur_on() {
-    if (g_settings.dlss_motion_blur >= 0)
-        return g_settings.dlss_motion_blur != 0;
-    return g_game_blur > 0 && g_settings.dlaa_motion_blur;
+    return g_game_blur > 0;
 }
 
 void on_present() {
@@ -710,9 +710,12 @@ void on_present() {
                                     ? static_cast<int>(ceilf(0.5f / scale - 0.01f)) : 1);
     // Restore the game's value once the sub-rect path is no longer requested.
     if (int* blur = sym::ptr<int>(sym::Id::CV_r_MotionBlur)) {
-        // Below native the blur breaks in the sub-rect; with DLAA it is optional: it runs before the resolve, and its
-        // dithered samples are strongest at the screen edges while turning, exactly where DLSS has no history.
-        if (scale < 0.999f || (visible && !g_settings.dlaa_motion_blur)) {
+        // Below native the game's blur breaks in the sub-rect: ours replaces it, on or off as the game's own option.
+        const bool off = scale < 0.999f;
+        if (blur_switch::available()) {
+            g_game_blur = *blur;
+            blur_switch::set(off ? 0 : g_game_blur);
+        } else if (off) {  // unknown game code: the variable itself, which the game may then save with its options
             if (!g_blur_overridden || *blur != 0)  // not 0 while overridden: just set in the game's options
                 g_game_blur = *blur;
             g_blur_overridden = true;

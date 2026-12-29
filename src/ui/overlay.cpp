@@ -36,8 +36,6 @@
 #include "core/state.h"
 #include "game/aa_mode.h"
 #include "game/cvars.h"
-#include "game/bounced_light.h"
-#include "game/far_shadows.h"
 #include "game/renderer.h"
 #include "game/symbols.h"
 #include "hooks/d3d11_hooks.h"
@@ -850,28 +848,6 @@ static std::string restart_pending_all() {
     return s;
 }
 
-// Row for a setting read at game start: the control is followed by a "Next start" badge, which turns into
-// "Restart needed" (and the label orange) once it differs from what this session runs with.
-static const char* const kBadgeIdle = "Next start";
-static const char* const kBadgePending = "Restart needed";
-static bool g_row_pending;
-static void row_restart(const char* label, const char* tip, const char* pending_name) {
-    g_row_pending = restart_pending_all().find(pending_name) != std::string::npos;
-    row(label, tip, g_row_pending ? &col::kWarn : nullptr);
-    const float bw = std::max(pill_width(kBadgeIdle), pill_width(kBadgePending));
-    ImGui::SetNextItemWidth(-(bw + ImGui::GetStyle().ItemSpacing.x));
-}
-static void restart_badge() {
-    const char* text = g_row_pending ? kBadgePending : kBadgeIdle;
-    const float bw = std::max(pill_width(kBadgeIdle), pill_width(kBadgePending));
-    ImGui::SameLine();
-    const float rem = ImGui::GetContentRegionAvail().x;
-    if (rem > bw)
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + rem - bw + (bw - pill_width(text)));
-    pill(text, g_row_pending ? col::kWarn : col::kMuted);
-    tooltip("Applies the next time the game starts.");
-}
-
 static bool group(const char* title, bool open_by_default = false) {
     ImGui::Dummy(ImVec2(0, 4 * g_ui_scale));
     ImGui::PushStyleColor(ImGuiCol_Header, with_alpha(col::kAccent, 0.06f));
@@ -1006,7 +982,6 @@ static void page_graphics() {
     using controls::Aa;
     const dlss::Status& d = dlss::status();
     const taa_dlss::Status& st = taa_dlss::status();
-    taa_dlss::Settings& s = taa_dlss::settings();
     const bool dlss_ok = d.available || !d.init_tried;
     const Aa cur = controls::aa();
 
@@ -1032,15 +1007,9 @@ static void page_graphics() {
             if (combo("##dlss_q", &q, kQ, 4))
                 controls::set_dlss_quality(q + 1);
         }
-        {
-            const bool unused = controls::aa_is_dlss(cur);
-            ImGui::BeginDisabled(unused);
-            value_row("Game's own setting", "Anti-aliasing in the game's graphics options. While DLSS or DLAA is on it "
-                                            "has no effect; it applies again with Game AA.",
-                      unused ? col::kMuted : col::kText, "%s%s", aa::name(controls::game_aa()),
-                      unused ? "   (not used)" : "   (change it in the game's options)");
-            ImGui::EndDisabled();
-        }
+        if (!controls::aa_is_dlss(cur))
+            value_row("Game's own setting", "Anti-aliasing in the game's graphics options.", col::kText,
+                      "%s   (change it in the game's options)", aa::name(controls::game_aa()));
         if (controls::aa_is_dlss(cur)) {
             if (d.feature_created && d.running_preset[0] && strcmp(d.running_preset, "E") != 0)
                 value_row("DLSS model", "This mod uses model E, the best one for this game. Something else is running.",
@@ -1060,46 +1029,6 @@ static void page_graphics() {
     }
     if (!controls::aa_game_vectors(cur))
         note(col::kWarn, "The game's current mode gives no motion data: frame generation estimates it. SMAA 2TX is better.");
-
-    section("Image");
-    if (rows_begin("##iq")) {
-        if (cur == Aa::Dlaa) {
-            row("Motion blur", "The game's camera blur. Try off if the sky corners turn grainy while turning.");
-            if (toggle_setting("##dlaa_mb", &config().dlaa_motion_blur))
-                s.dlaa_motion_blur = config().dlaa_motion_blur;
-        }
-        if (cur == Aa::Dlss) {
-            row("Motion blur", "Drawn on the finished picture, so it stays smooth. Starts as the game's own option.");
-            bool blur = taa_dlss::motion_blur_on();
-            if (toggle("##dlss_mb", &blur)) {
-                s.dlss_motion_blur = config().dlss_motion_blur = blur;
-                config_save();
-            }
-            row("Fine bounced light", "Keeps the soft light in shaded places from turning blocky under DLSS. Costs a "
-                                      "little speed on the lower Lighting settings.");
-            if (toggle_setting("##gi", &config().fine_bounced_light))
-                bounced_light::set_on(config().fine_bounced_light);
-            row("Texture sharpness", "Texture detail at the output resolution. 0 is right for most; negative is "
-                                     "sharper but can shimmer.");
-            ImGui::BeginDisabled(!s.mip_bias);
-            if (ImGui::SliderFloat("##mip_off", &s.mip_bias_offset, -1.5f, 1.5f, "%+.2f")) {
-                config().mip_bias_offset = s.mip_bias_offset;
-                config_save();
-            }
-            ImGui::EndDisabled();
-        }
-        row("Camera-cut guard", "On a dialogue cut or a teleport, frame generation blends the two frames instead of "
-                                "warping one into the other. A very fast turn at a low frame rate can count as a cut.");
-        if (toggle_setting("##cut", &config().cut_guard))
-            s.cut_guard = config().cut_guard;
-        if (far_shadows::available()) {
-            row("Lighter far shadows", "A few percent more FPS: shadows more than about 27 m away are redrawn less "
-                                       "often. Those shadows can move in small steps. Applies at once.");
-            if (toggle_setting("##far_shadows", &config().far_shadows))
-                far_shadows::set_on(config().far_shadows);
-        }
-        rows_end();
-    }
 }
 
 // ---- Frame generation -----------------------------------------------------------------------------------------------
@@ -1133,21 +1062,6 @@ static void page_frame_generation() {
                 fg.target_fps = std::clamp(t, 0, 1000);
                 controls::set_fg(fg);
             }
-            row("Allow 5x and 6x", "Lets Dynamic mode go above 4x.");
-            bool six = fg.up_to_6x;
-            if (toggle("##fg_six", &six)) {
-                fg.up_to_6x = six;
-                controls::set_fg(fg);
-            }
-        }
-        if (fg.mode != 0) {
-            controls::EncoreStartup e = controls::encore_startup();
-            row_restart("Frame protection", "Cleans up tearing and ghosting on thin objects and moving shadows in "
-                                            "generated frames. Costs a little GPU time.",
-                        "Frame protection");
-            if (toggle("##fprot", &e.frame_protection))
-                controls::set_encore_startup(e);
-            restart_badge();
         }
         rows_end();
     }
@@ -1235,32 +1149,6 @@ static void driver_panel(int hz) {
     ImGui::PopStyleColor(2);
 }
 
-// The brightness range in use: the 8-bit image up to paper white, then the highlights up to the peak (log scale).
-static void hdr_range_bar(float paper, float peak) {
-    const float s = g_ui_scale, w = ImGui::GetContentRegionAvail().x, h = 10 * s, line = ImGui::GetTextLineHeight();
-    if (w < 40 * s)
-        return;
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const ImVec2 a(p0.x, p0.y + 7 * s), b(p0.x + w, a.y + h);
-    constexpr float kLow = 20.0f;  // nits at the left end
-    const float top = std::max(peak, paper);
-    const float x = std::clamp(a.x + w * std::log(paper / kLow) / std::log(top / kLow), a.x, b.x);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImU32 dark = u32(col::kFrame), paper_c = u32(col::kText, 0.75f), gold = u32(col::kAccent);
-    dl->AddRectFilledMultiColor(a, ImVec2(x, b.y), dark, paper_c, paper_c, dark);
-    dl->AddRectFilledMultiColor(ImVec2(x, a.y), b, paper_c, gold, gold, paper_c);
-    dl->AddRect(a, b, u32(col::kAccentDim, 0.8f));
-    dl->AddRectFilled(ImVec2(x - s, a.y - 3 * s), ImVec2(x + s, b.y + 3 * s), u32(col::kText));
-    const float ty = b.y + 5 * s;
-    const char* left = "Image";
-    const char* right = "Sun, sky, fire";
-    const float rw = ImGui::CalcTextSize(right).x;
-    dl->AddText(ImVec2(a.x, ty), u32(col::kMuted), left);
-    if (ImGui::CalcTextSize(left).x + rw + 12 * s < w)
-        dl->AddText(ImVec2(b.x - rw, ty), u32(col::kAccent), right);
-    ImGui::Dummy(ImVec2(w, ty - p0.y + line + 3 * s));
-}
-
 static void page_display() {
     const int hz = refresh_hz();
     Config& c = config();
@@ -1291,9 +1179,6 @@ static void page_display() {
                           c.hdr_peak > 0 ? "set in kcd_clarity.ini"
                           : hdr_output::display_peak() > 0 ? "your display's peak"
                                                            : "typical; your display reports none");
-                row("Range", "How the display's brightness is shared: left of the mark the normal image, right of it "
-                             "the highlights.");
-                hdr_range_bar(hdr::settings().paper_white, peak);
                 if (peak < 2 * hdr::settings().paper_white)
                     value_row("", nullptr, col::kWarn, "Little room left for highlights: lower the image brightness.");
             } else {
@@ -1337,8 +1222,6 @@ static void page_display() {
                     }
                 }
             }
-            value_row("Rendering capped at", "With frame generation: the limit divided by the running multiplier.",
-                      col::kMuted, "%.0f fps", std::round(frame_limiter::rendered_limit()));
         }
         rows_end();
     }
@@ -1346,15 +1229,15 @@ static void page_display() {
     if (encore::capabilities().present) {
         section("Sync and latency");
         if (rows_begin("##sync")) {
-            row("NVIDIA Reflex", "Lower input latency. Boost also keeps GPU clocks up when the CPU is the limit (more "
-                                 "power). The game has no Reflex of its own, so Off is the game's behaviour.");
+            row("NVIDIA Reflex", "Lower input latency. Without frame generation it can cost a few FPS. Boost also keeps GPU "
+                                 "clocks up when the CPU is the limit (more power). Off is the game's behaviour.");
             static const char* const kReflex[] = {"Off", "On", "On + Boost"};
             int r = controls::reflex_mode();
             if (combo("##reflex", &r, kReflex, 3))
                 controls::set_reflex_mode(r);
             std::string forced;
             if (driver_vsync(&forced))
-                value_row("V-Sync", "The NVIDIA driver profile forces Vertical Sync for this game (below), so the "
+                value_row("V-Sync", "The NVIDIA driver profile forces Vertical Sync for this game, so the "
                                     "game's own V-Sync setting is overridden.",
                           col::kText, "NVIDIA driver: %s", forced.c_str());
             else
@@ -1370,16 +1253,14 @@ static void page_display() {
         row("FPS counter", "Shown while this window is closed: rendered frame rate, and with frame generation the "
                            "estimated output frame rate and running multiplier.");
         toggle_setting("##fps", &config().show_fps);
-        row("Position", nullptr);
-        static const char* const kPos[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
-        ImGui::BeginDisabled(!config().show_fps);
-        if (combo("##fps_pos", &config().fps_corner, kPos, 4))
-            config_save();
-        ImGui::EndDisabled();
+        if (config().show_fps) {
+            row("Position", nullptr);
+            static const char* const kPos[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
+            if (combo("##fps_pos", &config().fps_corner, kPos, 4))
+                config_save();
+        }
         rows_end();
     }
-
-    driver_panel(hz);
 }
 
 // ---- Advanced -------------------------------------------------------------------------------------------------------
@@ -1447,13 +1328,13 @@ static void page_advanced() {
         row("Frame generation key", "Turns frame generation on and off while playing. Click, then press a key; "
                                     "Backspace clears, Esc cancels.");
         key_button("fg_key", &config().fg_toggle_key);
-        row("Launch hint", "Shows \"Press <menu key> for KCD Smooth Frames\" for a few seconds when the game starts.");
-        toggle_setting("##start_hint", &config().start_hint);
         rows_end();
     }
 
-    if (group("Diagnostics"))
+    if (group("Diagnostics")) {
         diagnostics();
+        driver_panel(refresh_hz());
+    }
     if (group("About"))
         about();
 }
@@ -1696,11 +1577,22 @@ static void draw_menu_window() {
         ornament_line(ImGui::GetWindowDrawList(), ImVec2(p.x, p.y + 3 * s), ImVec2(p.x + w, p.y + 3 * s), 0.8f, false);
         ImGui::Dummy(ImVec2(0, 8 * s));
         char hint[160];
-        snprintf(hint, sizeof(hint), "%s closes this menu  \xC2\xB7  settings save automatically",
+        snprintf(hint, sizeof(hint), "%s or Esc closes this menu  \xC2\xB7  settings save automatically",
                  key_name(config().toggle_key).c_str());
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (w - ImGui::CalcTextSize(hint).x) * 0.5f));
         ImGui::TextDisabled("%s", hint);
     }
+    // Escape closes the menu too (the game does not see it while the menu is open), unless it belongs to an open list,
+    // a field being typed into or a key being chosen. On release, so the game never finds it pressed.
+    static bool busy, closing;
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        closing = !busy;
+    if (closing && ImGui::IsKeyReleased(ImGuiKey_Escape)) {
+        closing = false;
+        g_menu_visible = false;
+    }
+    busy = g_capturing_key || ImGui::IsAnyItemActive() ||
+           ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     capture_key();
     ImGui::End();
     ImGui::PopStyleVar();
@@ -1749,7 +1641,11 @@ static DXGI_FORMAT typed_rtv_format(DXGI_FORMAT f) {
 // mouse positions (queued from `first` on) by image / client. No-op when the sizes match.
 static void map_cursor_to_image(int first) {
     RECT rc{};
-    if (!g_target_w || !g_target_h || !GetClientRect(g_window, &rc) || rc.right <= 0 || rc.bottom <= 0)
+    if (!g_target_w || !g_target_h)
+        return;
+    // Always the image: a minimised window reports no size, and the open menu would shrink to fit and stay small.
+    ImGui::GetIO().DisplaySize = ImVec2(float(g_target_w), float(g_target_h));
+    if (!GetClientRect(g_window, &rc) || rc.right <= 0 || rc.bottom <= 0)
         return;
     if (UINT(rc.right) == g_target_w && UINT(rc.bottom) == g_target_h)
         return;
@@ -1760,7 +1656,6 @@ static void map_cursor_to_image(int first) {
         logf("overlay: window client %ldx%ld but image %ux%u (Windows DPI scaling?); menu cursor scaled %.3f x %.3f",
              rc.right, rc.bottom, g_target_w, g_target_h, sx, sy);
     }
-    ImGui::GetIO().DisplaySize = ImVec2(float(g_target_w), float(g_target_h));
     ImVector<ImGuiInputEvent>& q = ImGui::GetCurrentContext()->InputEventsQueue;
     for (int i = std::max(first, 0); i < q.Size; ++i) {
         ImGuiInputEvent& e = q[i];

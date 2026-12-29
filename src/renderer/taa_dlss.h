@@ -46,8 +46,6 @@ struct Settings {
     // resolve the blur's per-frame noise and the trees behind the menu shimmer. While the pause-menu blur is drawn and
     // a menu covers the scene: DLAA shows the game's own TAA (made for that blur), DLSS SR holds the jitter still.
     bool stable_menus = true;
-    bool dlaa_motion_blur = true;  // keep the game's motion blur under DLAA (it is always off below 100%)
-    int dlss_motion_blur = -1;     // below 100%: our blur on the DLSS image. 0/1, -1 = as the game's motion blur option
     bool precise_camera = true;    // camera vectors from a double-precision matrix (renderer/camera_motion.h)
     bool whole_strands = true;     // hair and beards move with the head (whole_velocity in kPrepareCS)
     // Reversed-Z depth the sky / far plane is reprojected at for its motion vectors ([dlss] sky_depth; 0 = 1e-6, the
@@ -87,5 +85,6 @@ void on_end_frame();
 // Render thread, after on_end_frame: whether the frame just ended drew the 3D scene (a TAA draw).
 bool scene_last_frame();
 float requested_render_scale();
+ID3D11DeviceContext* context();  // the game's immediate context, null before the first 3D frame
 
 }  // namespace kc::taa_dlss

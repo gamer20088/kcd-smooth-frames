@@ -1,5 +1,26 @@
 # Changelog
 
+## v2.5.1
+
+**Fixes, less input delay and a shorter menu.**
+
+- **Fixed: the game could freeze while starting.** It was rare and depended on timing. If your game sometimes got stuck
+  on a black screen at launch, please try this version.
+- **Fixed: keys reached the game while the mod's menu was open.** Esc opened the game's pause menu behind it. The game no
+  longer gets your key presses while the menu is open, and Esc now closes the menu.
+- **Fixed: the menu came back tiny** after minimising the game with the menu open.
+- **Less input delay:** without frame generation (with Reflex on), and with the FPS limit. In a test on an RTX 3080 Ti a
+  60 FPS limit showed each frame about 4 ms sooner, just as evenly.
+- **Shorter menu.** The mod now decides whatever has one sensible answer, so those switches are gone.
+  - Motion blur follows the game's own option, with DLSS and DLAA.
+  - The cheaper far shadows from v2.4.0 are always on. To turn them off, start the game once, then set
+    `far_shadows=0` under `[performance]` in `kcd_clarity.ini`.
+
+Tested in play on an RTX 3080 Ti, windowed and fullscreen, with DLSS and DLAA. HDR wasn't tested again for this version;
+its code hasn't changed.
+
+The idea for the shorter delay comes from [MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker) by Michael Robles.
+
 ## v2.5.0
 
 **A better picture in motion, above all with DLSS.**

@@ -1,4 +1,5 @@
 #include "renderer/frame_limiter.h"
+#include "renderer/frame_queue.h"
 
 #include <windows.h>
 
@@ -30,11 +31,38 @@ void configure(int fps) {
 int fps() { return g_fps.load(); }
 float rendered_limit() { return g_rendered.load(); }
 
-void wait(unsigned fg_factor) {
+namespace {
+LONGLONG g_interval;  // of the frame being presented, 0 = nothing left to wait for
+Hold g_hold;
+
+LONGLONG now() {
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return t.QuadPart;
+}
+
+void wait_until(LONGLONG when) {
+    const LONGLONG spin = g_freq.QuadPart * 3 / 10000;  // last 0.3 ms
+    const LONGLONG left = when - now();
+    if (g_timer && left > spin) {
+        // Relative due time in 100 ns units.
+        LARGE_INTEGER due;
+        due.QuadPart = -((left - spin) * 10000000LL / g_freq.QuadPart);
+        if (SetWaitableTimerEx(g_timer, &due, 0, nullptr, nullptr, nullptr, 0))
+            WaitForSingleObject(g_timer, 100);
+    }
+    while (now() < when)
+        YieldProcessor();
+}
+}  // namespace
+
+void before_present(unsigned fg_factor) {
     const int fps = g_fps.load();
+    g_interval = 0;
     if (fps <= 0) {
         g_rendered = 0;
         g_last = 0;
+        g_hold = {};
         return;
     }
     if (!g_freq.QuadPart) {
@@ -46,31 +74,33 @@ void wait(unsigned fg_factor) {
     }
     // One control: the limit is what reaches the screen. Frame generation off: rendered frames; on: presented frames,
     // so rendering is limited to limit / the multiplier DLSS-G is running (follows multiplier changes and dynamic FG).
-    const unsigned factor = std::max(fg_factor, 1u);
-    const double rendered = double(fps) / factor;
+    const double rendered = double(fps) / std::max(fg_factor, 1u);
     g_rendered = float(rendered);
     const LONGLONG interval = LONGLONG(double(g_freq.QuadPart) / rendered);
-    LARGE_INTEGER now;
-    QueryPerformanceCounter(&now);
-    if (!g_last || now.QuadPart - g_last > interval * 4) {  // first frame or after a long stall: start fresh
-        g_last = now.QuadPart;
+    const LONGLONG start = now();
+    if (!g_last || start - g_last > interval * 4) {  // first frame or after a long stall: start fresh
+        g_last = start;
+        g_hold = {};
         return;
     }
-    const LONGLONG deadline = g_last + interval;
-    const LONGLONG spin = g_freq.QuadPart * 3 / 10000;  // last 0.3 ms
-    if (g_timer && deadline - now.QuadPart > spin) {
-        // Relative due time in 100 ns units.
-        LARGE_INTEGER due;
-        due.QuadPart = -((deadline - now.QuadPart - spin) * 10000000LL / g_freq.QuadPart);
-        if (SetWaitableTimerEx(g_timer, &due, 0, nullptr, nullptr, nullptr, 0))
-            WaitForSingleObject(g_timer, 100);
-    }
-    do {
-        YieldProcessor();
-        QueryPerformanceCounter(&now);
-    } while (now.QuadPart < deadline);
+    g_interval = interval;
+    const double ms = 1000.0 / double(g_freq.QuadPart);
+    // The render thread has nothing to do until the present, so it can see when the GPU finishes this frame. Without
+    // that (no fences) the frame waits for the whole interval, as every frame did before.
+    double shown = double(interval) * ms;
+    if (frame_queue::wait_finished(double(g_last + interval - start) * ms, g_timer))
+        shown = g_hold.next(double(now() - g_last) * ms, shown);
+    wait_until(g_last + LONGLONG(shown / ms));
+}
+
+void after_present() {
+    if (!g_interval)
+        return;
+    const LONGLONG deadline = g_last + g_interval;
+    wait_until(deadline);
     // On time: keep the exact cadence; late: start from now (no catching up).
-    g_last = now.QuadPart - deadline < interval ? deadline : now.QuadPart;
+    const LONGLONG t = now();
+    g_last = t - deadline < g_interval ? deadline : t;
 }
 
 }  // namespace kc::frame_limiter

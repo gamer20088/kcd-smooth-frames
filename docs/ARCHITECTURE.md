@@ -27,9 +27,13 @@ KCD1 (D3D11) ──► dinput8.dll (KCD Smooth Frames)
 | `renderer/hudless` | Copies the image just before the first interface draw (HUD-less), replays each interface draw into a separate UI layer, and closes it so `final = ui + (1 - ui.a) * hudless`. Also measures interface coverage and draw counts, which pause frame generation on menus and loading screens. |
 | `hooks/hdr_output`, `renderer/hdr` | Native HDR10. The game keeps drawing its 8-bit image into a stand-in back buffer; the highlights its tone mapper cuts off are recomputed from the same inputs, go through DLSS, and are added when the frame is shown. |
 | `renderer/frame_limiter`, `renderer/gpu_timing` | The frame rate limit (waits on the render thread before the frame is presented, counting generated frames) and per-segment GPU timestamps for the diagnostics page. |
+| `renderer/frame_queue` | Without generated frames and with Reflex on, keeps the game from queueing frames ahead of the graphics card (D3D11 fences), for less input delay. |
 | `encore/backend`, `encore/backend_settings`, `encore/encore_config` | The adapter that makes the runtime a hidden backend. Settings go through `rtx-encore.jsonc`, edited in place (one value at a time; comments, order and BOM kept; a backup `rtx-encore.jsonc.nativefg-backup` is written once). The runtime reloads its frame generation controls live and the rest at its next start. State is read from `rtx-encore-logs/rtx-encore-status.json`. |
 | `encore/encore_uir` | Interop where the runtime has no interface, active only on its exact 2.5.0 build (PE timestamp, image size and code bytes checked): HUD-less and UI alpha inputs on its DX11 present route, an in-place detour of Streamline's `slDLSSGSetOptions` inside `sl.dlss_g.dll` (UI recomposition, pause), its menu state, and skipping its start-up banner. |
 | `ui/overlay`, `ui/controls`, `ui/input` | The in-game menu (Dear ImGui). `controls` is the one place settings change: it saves them and applies them live where possible. `input` frees the mouse while the menu is open and holds back the game's cursor calls. The menu is laid out in the pixels of the presented image; if the window's client size differs (Windows scaling), mouse positions are scaled to match. |
+| `ui/direct_input` | Keeps key presses from the game while the menu is open: the game reads the keyboard through DirectInput. |
+| `core/thread_freeze` | Prevents a rare freeze at start: hooking code (the runtime's and this mod's) suspends all threads, and now holds the heap lock while it does, so no suspended thread can block it. In memory only. |
+| `game/blur_switch` | Lets the mod switch the game's own motion blur off while DLSS draws its own, without touching the player's setting. |
 
 ## Frame flow (gameplay)
 

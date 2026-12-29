@@ -75,9 +75,8 @@ void config_load(const std::wstring& path) {
     };
     g_config.skip_hidden_dlaa = geti(L"performance", L"skip_hidden_dlaa", g_config.skip_hidden_dlaa) != 0;
     g_config.stable_menus = geti(L"dlss", L"stable_menus", g_config.stable_menus) != 0;
-    g_config.far_shadows = geti(L"performance", L"far_shadows", g_config.far_shadows) != 0;
-    g_config.dlaa_motion_blur = geti(L"dlss", L"dlaa_motion_blur", g_config.dlaa_motion_blur) != 0;
-    g_config.dlss_motion_blur = std::clamp(geti(L"dlss", L"dlss_motion_blur", -1), -1, 1);
+    // Revision 5: on for everybody, no menu switch any more. Older files hold the old default (off), not a choice.
+    g_config.far_shadows = geti(L"ui", L"config_rev", 1) < 5 || geti(L"performance", L"far_shadows", 1) != 0;
     g_config.precise_camera = geti(L"dlss", L"precise_camera", g_config.precise_camera) != 0;
     g_config.whole_strands = geti(L"dlss", L"whole_strands", g_config.whole_strands) != 0;
     g_config.fine_bounced_light = geti(L"dlss", L"fine_bounced_light", g_config.fine_bounced_light) != 0;
@@ -110,6 +109,8 @@ void config_load(const std::wstring& path) {
     WritePrivateProfileStringW(L"game", nullptr, nullptr, f);
     WritePrivateProfileStringW(L"general", L"native_aa", nullptr, f);  // the game's own setting now
     WritePrivateProfileStringW(L"dlss", L"preset", nullptr, f);        // always E now
+    for (const wchar_t* k : {L"dlaa_motion_blur", L"dlss_motion_blur"})  // the game's own option decides
+        WritePrivateProfileStringW(L"dlss", k, nullptr, f);
     WritePrivateProfileStringW(L"dlss", L"new_model", nullptr, f);     // v2.3.1 only
     WritePrivateProfileStringW(L"limiter", L"target", nullptr, f);  // one control now
     logf("config: %ls: mode %d, output %s, preset %d, velocity16 %d, velocity_cleanup %d, force_halton %d, cut_guard %d, "
@@ -159,8 +160,6 @@ void config_save() {
     puti(L"performance", L"skip_hidden_dlaa", g_config.skip_hidden_dlaa);
     puti(L"dlss", L"stable_menus", g_config.stable_menus);
     puti(L"performance", L"far_shadows", g_config.far_shadows);
-    puti(L"dlss", L"dlaa_motion_blur", g_config.dlaa_motion_blur);
-    puti(L"dlss", L"dlss_motion_blur", g_config.dlss_motion_blur);
     puti(L"dlss", L"precise_camera", g_config.precise_camera);
     puti(L"dlss", L"whole_strands", g_config.whole_strands);
     puti(L"dlss", L"fine_bounced_light", g_config.fine_bounced_light);
@@ -176,7 +175,7 @@ void config_save() {
     puti(L"hdr", L"paper_white", g_config.hdr_paper_white);
     puti(L"hdr", L"menu_white", g_config.hdr_menu_white);
     puti(L"hdr", L"peak", g_config.hdr_peak);
-    puti(L"ui", L"config_rev", 4);
+    puti(L"ui", L"config_rev", 5);
 }
 
 }  // namespace kc

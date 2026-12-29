@@ -17,6 +17,7 @@
 #include "encore/encore_uir.h"
 #include "renderer/canary.h"
 #include "renderer/frame_limiter.h"
+#include "renderer/frame_queue.h"
 #include "renderer/gpu_timing.h"
 #include "renderer/shadow_noise.h"
 #include "ui/controls.h"
@@ -144,7 +145,7 @@ static LONGLONG qpc_now() {
     return t.QuadPart;
 }
 
-static void perf_frame(LONGLONG t_in, LONGLONG t_wait0, LONGLONG t_wait1, LONGLONG t_out) {
+static void perf_frame(LONGLONG t_in, LONGLONG t_wait0, LONGLONG t_wait1, LONGLONG t_out, LONGLONG t_end) {
     static const double kMs = [] {
         LARGE_INTEGER f;
         QueryPerformanceFrequency(&f);
@@ -156,14 +157,14 @@ static void perf_frame(LONGLONG t_in, LONGLONG t_wait0, LONGLONG t_wait1, LONGLO
     if (g_perf_last_return)
         p.between += t_in - g_perf_last_return;
     p.ours += t_wait0 - t_in;
-    p.wait += t_wait1 - t_wait0;
+    p.wait += t_wait1 - t_wait0 + t_end - t_out;  // the limiter waits before and after the present
     p.present += t_out - t_wait1;
     p.hooks_ms += c.hook_ms;
     p.draws += c.draws;
     p.measured += c.measured;
     p.fills += cs.active ? cs.fills : 0;
     p.clamp_mpx += cs.active ? cs.clamp_mpx : 0;
-    g_perf_last_return = t_out;
+    g_perf_last_return = t_end;
     if (++p.frames < 1200)
         return;
     const double n = p.frames, m = p.measured ? p.measured : 1;
@@ -172,7 +173,25 @@ static void perf_frame(LONGLONG t_in, LONGLONG t_wait0, LONGLONG t_wait1, LONGLO
          "%.0f calls), end-of-frame work %.2f ms, limiter wait %.2f ms, present %.2f ms; edge clamp %.1f fills %.1f Mpx",
          d.x, p.between * kMs / n, p.hooks_ms / m, p.draws / m, p.ours * kMs / n, p.wait * kMs / n,
          p.present * kMs / n, p.fills / n, p.clamp_mpx / n);
+    static frame_queue::Status before;
+    if (const frame_queue::Status q = frame_queue::status(); q.waits != before.waits) {
+        logf("frame_queue: held %.0f%% of the frames back, %.2f ms per frame (%llu timeouts)",
+             100.0 * double(q.waits - before.waits) / n, (q.wait_ms - before.wait_ms) / n, q.timeouts - before.timeouts);
+        before = q;
+    }
     p = {};
+}
+
+// The menu's NVIDIA Reflex switch: On and On + Boost also bound the frame queue (renderer/frame_queue.h); Off is the
+// game's own behaviour. Read once a second (it is looked up in RTX Encore's settings text).
+static bool low_latency() {
+    static ULONGLONG next;
+    static bool on;
+    if (const ULONGLONG now = GetTickCount64(); now >= next) {
+        next = now + 1000;
+        on = encore::reflex_mode() != 0;
+    }
+    return on;
 }
 
 static uintptr_t __fastcall hk_end_frame(void* self, uintptr_t a, uintptr_t b, uintptr_t c) {
@@ -189,18 +208,21 @@ static uintptr_t __fastcall hk_end_frame(void* self, uintptr_t a, uintptr_t b, u
     taa_dlss::on_present();
     game::on_present();
     velocity_mask::on_present();
-    // Frame limiter: last thing before the frame is presented (renderer/frame_limiter.h).
+    frame_queue::before_present(taa_dlss::context());
+    // Frame limiter: last thing before the frame is presented, and first after it (renderer/frame_limiter.h).
     const LONGLONG t_wait0 = qpc_now();
-    {
-        const encore_uir::FgStats f = encore_uir::fg_stats();
-        frame_limiter::wait(f.active && !f.suspended ? f.generated_per_frame + 1 : 1);
-    }
+    const encore_uir::FgStats fg = encore_uir::fg_stats();
+    const bool generating = fg.active && !fg.suspended;
+    frame_limiter::before_present(generating ? fg.generated_per_frame + 1 : 1);
     const LONGLONG t_wait1 = qpc_now();
     t_presented_source = false;
     t_in_engine_present = true;
     const auto result = o_end_frame(self, a, b, c);
     t_in_engine_present = false;
-    perf_frame(t_in, t_wait0, t_wait1, qpc_now());
+    frame_queue::after_present(!generating && low_latency());
+    const LONGLONG t_presented = qpc_now();
+    frame_limiter::after_present();
+    perf_frame(t_in, t_wait0, t_wait1, t_presented, qpc_now());
     return result;
 }
 

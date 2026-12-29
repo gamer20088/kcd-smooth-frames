@@ -9,7 +9,7 @@ It changes how the game is drawn, not how it plays, and it doesn't edit the game
 
 | Graphics | Display |
 | --- | --- |
-| ![Graphics page: anti-aliasing method, render quality, texture sharpness](docs/images/menu-graphics.png) | ![Display page: HDR switch, image and menu brightness](docs/images/menu-display.png) |
+| ![Graphics page: anti-aliasing method and render quality](docs/images/menu-graphics.png) | ![Display page: HDR switch, image and menu brightness](docs/images/menu-display.png) |
 
 *The in-game menu, with example settings.*
 
@@ -21,7 +21,7 @@ It changes how the game is drawn, not how it plays, and it doesn't edit the game
 | **DLAA** | The best image. Full resolution, with cleaner and steadier edges than the game's own anti-aliasing. |
 | **Frame generation** | Smoother motion. Adds generated frames between the real ones (2x to 6x, or automatic toward a target FPS). |
 | **HDR** | Brighter sun, sky, fire and reflections on an HDR display, with separate brightness for the world and the menus. |
-| **Extras** | FPS limit, FPS counter, NVIDIA Reflex, texture sharpness and lighter far shadows. |
+| **Extras** | FPS limit, FPS counter, NVIDIA Reflex, and far shadows that cost less FPS. |
 | **Game fixes** | Nearby grass and water ripples move with every frame instead of about 30 times a second. |
 
 Frame generation uses the game's real motion data, keeps the HUD sharp, and pauses by itself on the map, in the
@@ -71,7 +71,7 @@ powershell -ExecutionPolicy Bypass -File .\Install-KCDSmoothFrames.ps1
 - **Best image:** DLAA.
 - **More FPS:** DLSS, starting with Quality.
 - **Smoother motion:** add frame generation at 2x to either one.
-- **A few more FPS:** try **Lighter far shadows** on the Graphics page. Distant shadows then update less often.
+- **Motion blur:** use the game's own option in its Advanced Graphics Settings. It works with DLSS and DLAA.
 
 ### Turning on HDR
 
@@ -110,9 +110,11 @@ Turn off RTX HDR, Windows Auto HDR and other HDR mods for this game. Two at once
   and contributors) were a helpful reference for how the game's HDR could work. The HDR in this mod is its own code; none
   of theirs is included.
 - **[CPU Performance Patch](https://github.com/qahtni/kcd1-cpu-performance-patch)** by mrtaxerman (public domain): the
-  method behind "Lighter far shadows".
+  method behind the cheaper far shadows.
 - **[Native DLSS mod](https://github.com/qahtni/kcd1-dlss)** by mrtaxerman (public domain): the grass and water fixes, and
   the ideas behind the steadier hair, exact camera motion, motion blur with DLSS and finer bounced light.
+- **[MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker)** by Michael Robles (MIT): the idea behind the lower input delay in
+  v2.5.1. The code here is this mod's own.
 - **NVIDIA**: DLSS, DLSS Frame Generation, Reflex and Streamline 2.14.16 (downloaded by the installer from NVIDIA's
   release), under NVIDIA's licenses.
 - [Dear ImGui](https://github.com/ocornut/imgui) (MIT), [MinHook](https://github.com/TsudaKageyu/minhook)

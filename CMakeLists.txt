@@ -1,7 +1,7 @@
 # KCD1 Clarity: DLSS for Kingdom Come: Deliverance. Built on Windows with MSVC (build.cmd).
 # Output is dinput8.dll: a proxy for System32\dinput8.dll that WHGame.dll loads from Bin\Win64.
 cmake_minimum_required(VERSION 3.24)
-project(kcd_clarity VERSION 2.5.0 LANGUAGES C CXX ASM_MASM)
+project(kcd_clarity VERSION 2.5.1 LANGUAGES C CXX ASM_MASM)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -68,6 +68,7 @@ add_library(kcd_clarity SHARED
     src/core/nv_drs.cpp
     src/core/crash.cpp
     src/core/proxy_dinput8.cpp
+    src/core/thread_freeze.cpp
     src/core/proxy_dinput8.asm
     src/core/dinput8.def
     src/encore/backend.cpp
@@ -76,6 +77,7 @@ add_library(kcd_clarity SHARED
     src/encore/encore_uir.cpp
     src/game/aa_mode.cpp
     src/game/cvars.cpp
+    src/game/blur_switch.cpp
     src/game/bounced_light.cpp
     src/game/far_shadows.cpp
     src/game/smooth_world.cpp
@@ -95,12 +97,14 @@ add_library(kcd_clarity SHARED
     src/renderer/canary.cpp
     src/renderer/gpu_timing.cpp
     src/renderer/frame_limiter.cpp
+    src/renderer/frame_queue.cpp
     src/renderer/dxbc_patch.cpp
     src/renderer/mip_bias.cpp
     src/renderer/screen_size_fix.cpp
     src/renderer/shadow_noise.cpp
     src/renderer/subrect_fixes.cpp
     src/renderer/ui_depth.cpp
+    src/ui/direct_input.cpp
     src/ui/input.cpp
     src/ui/controls.cpp
     src/ui/overlay.cpp
