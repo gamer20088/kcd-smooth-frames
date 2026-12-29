@@ -10,7 +10,7 @@ void logf(const char*, ...) {}
 }
 
 using namespace kc;
-static int value, calls;
+static int value, calls, registered;
 static int __fastcall get(void*) { return value; }
 static void __fastcall set(void*, int v) { value = v; ++calls; }
 static void* __fastcall find(void*, const char* name) {
@@ -20,6 +20,10 @@ static void* __fastcall find(void*, const char* name) {
     static auto* table = methods;
     return strcmp(name, "mode") == 0 ? &table : nullptr;
 }
+
+static void* ours_methods[8]{nullptr, nullptr, reinterpret_cast<void*>(&get), nullptr,
+                             nullptr, nullptr, nullptr, reinterpret_cast<void*>(&set)};
+static void** ours = ours_methods;
 
 int main() {
     using namespace cvars;
@@ -46,6 +50,16 @@ int main() {
     memcpy(image.data() + kConsoleRva, &con, sizeof con);
     run_main_thread();
     check(!pending() && calls == 1 && get_int("mode", -1) == 2, "only latest request applied once");
+    get_int("ours", -1);
+    run_main_thread();  // looked up too early: unknown
+    methods[kRegisterInt] = reinterpret_cast<void*>(+[](void*, const char* n, int v, int flags, const char*, void* cb) -> void* {
+        registered += strcmp(n, "ours") == 0 && v == 7 && !flags && !cb;
+        return &ours;
+    });
+    register_int("ours", "help", 7);
+    set_int("ours", 5);
+    run_main_thread();
+    check(registered == 1 && calls == 2 && value == 5 && get_int("ours", -1) == 5, "own variable registered, then written");
     g_state = 0;
     symbols.known_build = false;
     set_int("mode", 3);

@@ -31,6 +31,8 @@
     "frameGenerationEngine": "dlss-fg"
   },
   "frameGeneration": {
+    "mode": "fixed",
+    "multiplier": 2,
     "frameGenerationWithoutGameFg": true
   },
   "dlssSuperResolution": {

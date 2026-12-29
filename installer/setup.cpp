@@ -759,7 +759,7 @@ void start(bool do_install) {
                         },
                         log, progress);
                 clean_cache(cache, log);
-                log(L"\r\nStart the game, restart it once (the first start sets things up), then press Delete.");
+                log(L"\r\nStart the game and press Delete to open the menu.");
             } else {
                 uninstall(bin, log);
                 clean_cache(cache, log);

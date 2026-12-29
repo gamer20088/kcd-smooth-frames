@@ -135,6 +135,17 @@ int main(int argc, char** argv) {
         CHECK(request_from_file() == m, "fixed %dx must request %dx (got %d)", m, m, request_from_file());
     }
 
+    // A new install: Encore's default mode "game" would pin 2x. A choice made in the menu is kept.
+    ec::set("frameGeneration", "mode", ec::str("game"));
+    ec::set("frameGeneration", "multiplier", "4");
+    ec::set_many(kc::encore::backend_settings_changes(true));
+    CHECK(ec::get("frameGeneration", "mode") == "fixed" && request_from_file() == 2, "mode game becomes fixed 2x");
+    ec::set("frameGeneration", "multiplier", "3");
+    CHECK(kc::encore::backend_settings_changes(true).empty() && request_from_file() == 3, "3x is kept");
+    ec::set("frameGeneration", "mode", ec::str("dynamic"));
+    CHECK(kc::encore::backend_settings_changes(true).empty(), "dynamic is kept");
+    ec::set("frameGeneration", "mode", ec::str("fixed"));
+
     // Recovery gives Encore's shortcuts and menu key back.
     c = kc::encore::backend_settings_changes(false);
     CHECK(ec::set_many(c), "apply recovery");

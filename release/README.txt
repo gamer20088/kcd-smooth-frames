@@ -16,7 +16,7 @@ Install (recommended)
 Close the game and run KCD-Smooth-Frames-Setup.exe from this folder, then click Install.
 The mod is inside the setup; it downloads only the frame generation runtime and NVIDIA's
 files from their official releases, checks every file, backs up what it replaces and
-installs. Start the game, restart it once, press Delete.
+installs. Start the game and press Delete.
 If Windows says "Windows protected your PC" (the setup is new and not code-signed), click
 More info > Run anyway.
 
@@ -27,7 +27,7 @@ Install (manual)
    Credits below, as that runtime's own instructions describe.
 3. Copy dinput8.dll and rtx-encore.jsonc into Bin\Win64 (next to KingdomCome.exe). If you
    already have an rtx-encore.jsonc there, keep yours.
-4. Start the game, restart it once, then press Delete for the menu.
+4. Start the game and press Delete for the menu.
 
 Settings
 --------

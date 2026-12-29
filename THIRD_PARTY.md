@@ -22,8 +22,8 @@ The cheaper far shadows (`src/game/far_shadows.cpp`) follow the method and byte 
 
 Committed here and compiled into dinput8.dll: the grass patch and the water ripple module of
 [kcd1-dlss](https://github.com/qahtni/kcd1-dlss) by mrtaxerman, commit 0c8170b (public domain, The Unlicense,
-`third_party/kcd1-dlss/LICENSE`). The hair velocity rules, the double-precision camera matrix, the blur after the upscaler
-and the bounced light finding follow the same project; the code for them is this project's own.
+`third_party/kcd1-dlss/LICENSE`). The hair velocity rules, the double-precision camera matrix, the blur after the upscaler,
+the bounced light finding and the way into the game's options page follow the same project; the code for them is this project's own.
 
 The frame queue limit (`src/renderer/frame_queue.cpp`) follows an idea from
 [MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker) by Michael Robles (MIT); the code is this project's own.

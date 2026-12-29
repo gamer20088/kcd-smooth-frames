@@ -69,6 +69,12 @@ std::vector<encore_config::Entry> backend_settings_changes(bool own_ui) {
         // What KCD NativeFG relies on: DLSS-G added to a game without frame generation, from the game's vectors.
         want.push_back({"renderingEngines", "frameGenerationEngine", ec::str("dlss-fg")});
         want.push_back({"frameGeneration", "frameGenerationWithoutGameFg", "true"});
+        // Encore's own default, mode "game", pins the present route at 2x whatever the multiplier says, and this mod's menu
+        // does not offer it. 2x is what ran, so it is what the menu then shows. Encore applies both live.
+        if (const std::string mode = ec::get("frameGeneration", "mode"); mode != "fixed" && mode != "dynamic") {
+            want.push_back({"frameGeneration", "mode", ec::str("fixed")});
+            want.push_back({"frameGeneration", "multiplier", "2"});
+        }
         want.push_back({"dlssSuperResolution", "presentOpticalFlow", ec::str("game")});
         // Clarity is the only DLSS / anti-aliasing provider: no Encore upscaling or SR overrides on its DLSS call.
         want.push_back({"dlssSuperResolution", "nativeSrEnabled", "false"});

@@ -41,8 +41,7 @@ Every feature is optional. Prefer the game's own anti-aliasing? Pick **Game AA**
 1. Close the game.
 2. Download **`KCD-Smooth-Frames-Setup.exe`** from the [latest release](../../releases/latest) and run it.
 3. Click **Install**. If the game isn't found by itself, click **Browse** and pick its folder.
-4. Start the game, then **restart it once**. The first start sets things up.
-5. Press **Delete** in game to open the menu. Changes save by themselves.
+4. Start the game and press **Delete** to open the menu. Changes apply right away and save by themselves.
 
 **Windows says "Windows protected your PC"?** The setup is new and not code-signed. Click **More info > Run anyway**.
 

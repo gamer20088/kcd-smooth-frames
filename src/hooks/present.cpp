@@ -240,6 +240,7 @@ static const uint8_t kPresentFastPrologue[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x5
 static uintptr_t __fastcall hk_present_fast(void* self, uintptr_t a) {
     if (t_in_engine_present)  // RT_EndFrame already draws the overlay and limits this frame.
         return o_present_fast(self, a);
+    encore::on_frame();  // the menu works here too: its frame generation status must not go stale
     overlay::begin_frame();
     if (auto* sc = *reinterpret_cast<IDXGISwapChain**>(static_cast<char*>(self) + kSwapChainOffset);
         sc && !hdr::active())

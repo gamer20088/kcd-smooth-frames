@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.5.4
+
+**No more restart after installing.**
+
+- **Frame generation works from the first start.** On a new install, the menu could say "4x" while 2x was running, and
+  told you to restart. It now starts at 2x, and any other choice applies right away.
+- **The game's own Antialiasing setting is greyed out and locked while DLSS or DLAA is on**, because the mod does that
+  job then. Pick **Game AA** in the Delete menu to use it again. If the game's page is open, close and reopen it to see the
+  change.
+- **The menu shows the running frame generation correctly during the intro.**
+
+Everything in the Delete menu applies without a restart. The one thing to do before you start the game: for HDR, switch HDR
+on in Windows first.
+
+Tested in the main menu and the pause menu, windowed and with a 60 FPS limit, including a first start with new settings.
+HDR and fullscreen weren't tested again. If something looks wrong, please report it with your `kcd_clarity.log`. You can
+go back to [v2.5.3](https://github.com/gamer20088/kcd-smooth-frames/releases/tag/v2.5.3) at any time.
+
 ## v2.5.3
 
 **Mostly fixes, and a little faster with DLSS.**

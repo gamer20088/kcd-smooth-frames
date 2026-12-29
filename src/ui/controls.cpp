@@ -7,6 +7,7 @@
 #include "core/log.h"
 #include "encore/encore_config.h"
 #include "game/aa_mode.h"
+#include "game/menu_page.h"
 #include "renderer/frame_limiter.h"
 #include "renderer/hudless.h"
 #include "renderer/taa_dlss.h"
@@ -103,6 +104,7 @@ void on_frame() {
     const dlss::Status& d = dlss::status();
     const bool dlss_on = aa::needs_2tx(s.mode == taa_dlss::Mode::On && s.output == taa_dlss::Output::Dlss,
                                        d.init_tried, d.available);
+    menu_page::update(dlss_on);
     if (dlss_on && g_game_aa < 0)
         g_game_aa = aa::active();  // before anything is changed underneath DLSS
     // Changed in the game's own options: remembered. With DLSS / DLAA on it waits until Game AA is chosen here.

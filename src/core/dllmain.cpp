@@ -26,6 +26,7 @@
 #include "game/blur_switch.h"
 #include "game/bounced_light.h"
 #include "game/far_shadows.h"
+#include "game/menu_page.h"
 #include "game/smooth_world.h"
 #include "game/symbols.h"
 #include "game/renderer.h"
@@ -162,6 +163,8 @@ static DWORD WINAPI init_thread(LPVOID) {
     far_shadows::set_on(config().far_shadows);
     far_shadows::install(reinterpret_cast<uint8_t*>(GetModuleHandleW(L"WHGame.dll")));
     blur_switch::install(reinterpret_cast<uint8_t*>(GetModuleHandleW(L"WHGame.dll")));
+    if (config().mode && sym::status().known_build)
+        menu_page::install(reinterpret_cast<uint8_t*>(GetModuleHandleW(L"WHGame.dll")));  // before the game loads its menus
     // Before game::install_hooks: the water part compares the engine functions it calls with the stock code.
     if (config().mode && sym::status().known_build)
         smooth_world::install(reinterpret_cast<uint8_t*>(GetModuleHandleW(L"WHGame.dll")), config().smooth_grass,
