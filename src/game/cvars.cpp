@@ -16,13 +16,8 @@ namespace kc::cvars {
 
 namespace {
 
-constexpr uintptr_t kConsoleRva = 0x29D1768;
-// r_AntialiasingMode's change callback (0x1FBE43B): mov rcx,[IConsole]; lea rdx,"r_MSAA"; mov [AA active],eax;
-// mov rax,[rcx]; call [rax+0B8h] (GetCVar). Checked before the console is used.
-constexpr uintptr_t kGuardRva = 0x1FBE43B;
-// Read from WHGame.dll's file bytes (dumpbin's listing shows only 6 bytes per line, which hid the disp32 high bytes).
-const uint8_t kGuard[] = {0x48, 0x8B, 0x0D, 0x26, 0x33, 0xA1, 0x00, 0x48, 0x8D, 0x15, 0xD7, 0x84, 0x7E, 0x00, 0x89,
-                          0x05, 0x75, 0x18, 0x5D, 0x01, 0x48, 0x8B, 0x01, 0xFF, 0x90, 0xB8, 0x00, 0x00, 0x00};
+// The addresses are in builds.h. The guard is r_AntialiasingMode's change callback: mov rcx,[IConsole];
+// lea rdx,"r_MSAA"; mov [AA active],eax; mov rax,[rcx]; call [rax+0B8h] (GetCVar). Checked before the console is used.
 constexpr size_t kGetCVar = 0xB8 / 8, kGetIVal = 0x10 / 8, kSetInt = 0x38 / 8;
 
 using GetCVarFn = void*(__fastcall*)(void* console, const char* name);
@@ -45,13 +40,14 @@ void* console() {
         return nullptr;
     }
     if (g_state == 0) {
-        const bool ok = memcmp(reinterpret_cast<const void*>(s.module_base + kGuardRva), kGuard, sizeof(kGuard)) == 0;
+        const bool ok = memcmp(reinterpret_cast<const void*>(s.module_base + s.build->guard), s.build->guard_bytes,
+                               sizeof(s.build->guard_bytes)) == 0;
         g_state = ok ? 1 : -1;
         logf("cvars: engine console %s", ok ? "available" : "code differs; settings that need it are off");
         if (!ok)
             return nullptr;
     }
-    return *reinterpret_cast<void* volatile*>(s.module_base + kConsoleRva);
+    return *reinterpret_cast<void* volatile*>(s.module_base + s.build->console);
 }
 
 template <class F> F vfn(void* obj, size_t index) { return reinterpret_cast<F>((*reinterpret_cast<void***>(obj))[index]); }

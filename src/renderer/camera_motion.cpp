@@ -11,8 +11,7 @@ namespace kc::camera_motion {
 
 namespace {
 
-// WHGame 1.9.8: view and unjittered projection of the frame, as CPostAA::Render (0x2A4B48) reads them for mReprojection.
-constexpr uintptr_t kViewRva = 0x34B95B8, kProjRva = 0x34B95F8;
+// The view and unjittered projection of the frame (builds.h), as CPostAA::Render reads them for mReprojection.
 constexpr int kHitsNeeded = 5, kMissesAllowed = 60;
 
 Status g_status;
@@ -216,8 +215,8 @@ ID3D11Buffer* matrix(ID3D11DeviceContext* ctx, ID3D11Buffer* engine, UINT offset
     if (!s.known_build || !s.module_base)
         return nullptr;
     float view[16], proj[16];
-    memcpy(view, reinterpret_cast<const void*>(s.module_base + kViewRva), 64);
-    memcpy(proj, reinterpret_cast<const void*>(s.module_base + kProjRva), 64);
+    memcpy(view, reinterpret_cast<const void*>(s.module_base + s.build->view), 64);
+    memcpy(proj, reinterpret_cast<const void*>(s.module_base + s.build->projection), 64);
     bool ok = perspective(proj);
     for (float f : view)
         ok = ok && std::isfinite(f);
