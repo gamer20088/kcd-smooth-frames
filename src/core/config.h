@@ -47,6 +47,12 @@ struct Config {
     bool far_shadows = false;         // [performance] far_shadows: far sun shadows redrawn less often (game/far_shadows.h)
     bool stable_menus = true;         // [dlss] stable_menus: pause-menu backgrounds without DLSS shimmer
     bool dlaa_motion_blur = true;     // [dlss] dlaa_motion_blur: keep the game's motion blur under DLAA
+    int dlss_motion_blur = -1;        // [dlss] dlss_motion_blur: blur on the DLSS image, -1 = as the game's option
+    bool precise_camera = true;       // [dlss] precise_camera: camera vectors in double precision (camera_motion.h)
+    bool whole_strands = true;        // [dlss] whole_strands: hair and beards move with the head
+    bool fine_bounced_light = true;   // [dlss] fine_bounced_light: SVOGI buffer not shrunk by DLSS (bounced_light.h)
+    bool smooth_grass = true;         // [game_fixes] smooth_grass: grass at the full frame rate (smooth_world.h)
+    bool smooth_water = true;         // [game_fixes] smooth_water: ripples at the full frame rate (smooth_world.h)
     bool encore_fg_enabled = true;    // [encore] fg_enabled: frame generation on (Clarity's switch)
     bool replace_encore_menu = true;  // [ui] replace_encore_menu: 1 = RTX Encore runs as an invisible backend (no menu,
                                       //   overlay or shortcuts; encore/backend.h); 0 = recovery: Encore's UI back

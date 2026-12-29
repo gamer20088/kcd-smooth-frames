@@ -22,7 +22,9 @@
 #include "encore/encore_config.h"
 #include "encore/encore_uir.h"
 #include "renderer/frame_limiter.h"
+#include "game/bounced_light.h"
 #include "game/far_shadows.h"
+#include "game/smooth_world.h"
 #include "game/symbols.h"
 #include "game/renderer.h"
 #include "renderer/canary.h"
@@ -136,6 +138,10 @@ static DWORD WINAPI init_thread(LPVOID) {
     taa_dlss::settings().skip_hidden_dlaa = config().skip_hidden_dlaa;
     taa_dlss::settings().stable_menus = config().stable_menus;
     taa_dlss::settings().dlaa_motion_blur = config().dlaa_motion_blur;
+    taa_dlss::settings().dlss_motion_blur = config().dlss_motion_blur;
+    taa_dlss::settings().precise_camera = config().precise_camera;
+    taa_dlss::settings().whole_strands = config().whole_strands;
+    bounced_light::set_on(config().fine_bounced_light);
     velocity_format::set_enabled(config().velocity16);
     velocity_mask::set_enabled(config().velocity_cleanup);
 
@@ -154,6 +160,10 @@ static DWORD WINAPI init_thread(LPVOID) {
     g_state.game_timestamp = sym::status().module_timestamp;
     far_shadows::set_on(config().far_shadows);
     far_shadows::install(reinterpret_cast<uint8_t*>(GetModuleHandleW(L"WHGame.dll")));
+    // Before game::install_hooks: the water part compares the engine functions it calls with the stock code.
+    if (config().mode && sym::status().known_build)
+        smooth_world::install(reinterpret_cast<uint8_t*>(GetModuleHandleW(L"WHGame.dll")), config().smooth_grass,
+                              config().smooth_water);
 
     // Experimental: only if Encore 2.5.0 is the exact analysed build; otherwise nothing below changes.
     encore_uir::set_menu_detection(config().encore_menu_detection);

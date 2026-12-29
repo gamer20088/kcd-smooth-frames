@@ -36,6 +36,7 @@
 #include "core/state.h"
 #include "game/aa_mode.h"
 #include "game/cvars.h"
+#include "game/bounced_light.h"
 #include "game/far_shadows.h"
 #include "game/renderer.h"
 #include "game/symbols.h"
@@ -1068,6 +1069,16 @@ static void page_graphics() {
                 s.dlaa_motion_blur = config().dlaa_motion_blur;
         }
         if (cur == Aa::Dlss) {
+            row("Motion blur", "Drawn on the finished picture, so it stays smooth. Starts as the game's own option.");
+            bool blur = taa_dlss::motion_blur_on();
+            if (toggle("##dlss_mb", &blur)) {
+                s.dlss_motion_blur = config().dlss_motion_blur = blur;
+                config_save();
+            }
+            row("Fine bounced light", "Keeps the soft light in shaded places from turning blocky under DLSS. Costs a "
+                                      "little speed on the lower Lighting settings.");
+            if (toggle_setting("##gi", &config().fine_bounced_light))
+                bounced_light::set_on(config().fine_bounced_light);
             row("Texture sharpness", "Texture detail at the output resolution. 0 is right for most; negative is "
                                      "sharper but can shimmer.");
             ImGui::BeginDisabled(!s.mip_bias);

@@ -17,15 +17,19 @@
 #include "core/state.h"
 #include "encore/encore_uir.h"
 #include "game/aa_mode.h"
+#include "game/bounced_light.h"
 #include "game/symbols.h"
 #include "game/renderer.h"
+#include "renderer/camera_motion.h"
 #include "renderer/hdr.h"
 #include "renderer/hudless.h"
 #include "renderer/mip_bias.h"
+#include "renderer/motion_blur.h"
 #include "renderer/screen_size_fix.h"
 #include "renderer/shadow_noise.h"
 #include "renderer/ui_depth.h"
 #include "renderer/state_backup.h"
+#include "renderer/velocity_format.h"
 #include "renderer/velocity_mask.h"
 #include "upscaler/dlss.h"
 
@@ -64,6 +68,8 @@ cbuffer Params : register(b1) {
     float CutMv;       // camera-cut guard: count pixels moving more than this (UV units per frame); 0 = off
     float SkyDepth;    // reversed Z: depth used for the reprojection below it (sky / far plane); 0 = 1e-6
     float SkyBias;     // reversed Z: DLSS bias-current-colour mask value on the sky (depth exactly 0); 0 = off
+    float NearZ;       // reversed Z: metres = NearZ / depth; 0 = unknown, no strand fix
+    float VelStep;     // rounding of the engine's velocity target, relative to sqrt(velocity)
 };
 RWTexture2D<float4> OutColour : register(u0);
 RWTexture2D<float>  OutDepth  : register(u1);
@@ -74,6 +80,44 @@ RWTexture2D<float>  OutBias   : register(u4);  // DLSS bias-current-colour mask 
 float2 DecodeMotionVector(float2 e) {
     e = (e - 127.0 / 255.0) * 2.0;
     return (e * e) * float2(e.x > 0.0 ? 1.0 : -1.0, e.y > 0.0 ? 1.0 : -1.0);
+}
+
+// Hair, beards and other alpha-blended materials write their velocity multiplied by the texture's alpha
+// (CommonMotionBlurPass.cfi), so strands report 0-100% of the head's motion and wobble under DLSS. Take the longest
+// vector among the moving pixels around: from the same depth, or, when this pixel's vector is a fraction of the
+// neighbour's (a strand drawn over something further away), from in front. Rules by mrtaxerman (kcd1-dlss).
+float2 vel_error(float2 v) { return sqrt(abs(v)) * VelStep + 0.0001; }
+bool fraction_of(float2 a, float2 b) {
+    float t = dot(a, b) / max(dot(b, b), 1e-12);
+    return t > 0.0 && t < 1.0 && all(abs(a - t * b) <= vel_error(a) + t * vel_error(b));
+}
+float2 whole_velocity(int2 id, float2 own, float depth, float2 camera) {
+    float2 best = own;
+    float most = dot(own, own), z = NearZ / max(depth, 1e-7), tol = 0.15 + 0.01 * z;
+    bool still = all(abs(own - camera) <= vel_error(camera));  // moves with the world: only its own depth counts
+    int r = RenderSize.y > 900 ? 4 : 3;
+    for (int y = -r; y <= r; ++y)
+        for (int x = -r; x <= r; ++x) {
+            int2 at = id + int2(x, y);
+            if (any(at < 0) || any(at >= int2(RenderSize)))
+                continue;
+            float2 e = InVel.Load(int3(at, 0));
+            if (e.x == 0.0)
+                continue;
+            float2 v = DecodeMotionVector(e);
+            float len = dot(v, v);
+            if (len <= most)
+                continue;
+            float d = InDepth.Load(int3(at, 0));
+            if (VelMask && VelDepth.Load(int3(at, 0)) != d)
+                continue;
+            float nz = NearZ / max(d, 1e-7);
+            if (nz > z + tol || (nz < z - tol && (still || !fraction_of(own, v))))
+                continue;
+            most = len;
+            best = v;
+        }
+    return best;
 }
 
 groupshared uint g_cut;
@@ -130,7 +174,11 @@ float2 prepare(uint2 id) {
     float2 obj = InVel.Load(p);
     if (VelMask && VelDepth.Load(p) != InDepth.Load(p))
         obj = 0.0;  // covered by something drawn later (static geometry never writes velocity)
-    float2 mv = (obj.x == 0.0) ? (h.xy / h.w - uv) * Scale : DecodeMotionVector(obj);
+    float2 mv = (h.xy / h.w - uv) * Scale;
+    if (obj.x != 0.0) {
+        float2 own = DecodeMotionVector(obj);
+        mv = NearZ > 0.0 ? whole_velocity(int2(id), own, depth, mv) : own;
+    }
     if (any(isnan(mv)) || any(isinf(mv)) || abs(h.w) < 1e-8 || any(abs(mv) > 2.0))
         mv = 0.0;
     OutMv[id] = mv * MvSign;
@@ -522,6 +570,10 @@ static void dump_dlss_inputs(ID3D11DeviceContext* ctx, UINT rw, UINT rh, UINT w,
     logf("taa_dlss: F10 dumped set %d: kcd_dlss_{input,mv}_%d.bmp (%ux%u), kcd_dlss_output_%d.bmp (%ux%u), jitter "
          "%.3f %.3f, aa %s, motion blur %d", set, set, rw, rh, set, w, h, g_status.jitter_x, g_status.jitter_y,
          aa::name(aa::active()), sym::ptr<int>(sym::Id::CV_r_MotionBlur) ? *sym::ptr<int>(sym::Id::CV_r_MotionBlur) : -1);
+    const camera_motion::Status& cm = camera_motion::status();
+    logf("taa_dlss: F10 camera motion: %s, %llu frames, %llu of them at rest; near %.3f m; blur after DLSS %d",
+         cm.verified ? "precise" : cm.rejected ? "the game's (rejected)" : "the game's (not verified yet)", cm.used, cm.at_rest,
+         camera_motion::near_z(), motion_blur_on());
     // Jitter must keep cycling (Halton) even while a menu holds the camera still; a frozen or repeating short
     // sequence there would leave DLSS without new sub-pixel samples and shimmer.
     int count = 0;
@@ -636,8 +688,20 @@ float requested_render_scale() {
     return g_settings.render_scale;
 }
 
+static bool g_blur_overridden;
+static int g_game_blur;
+
+bool motion_blur_on() {
+    if (g_settings.dlss_motion_blur >= 0)
+        return g_settings.dlss_motion_blur != 0;
+    return g_game_blur > 0 && g_settings.dlaa_motion_blur;
+}
+
 void on_present() {
     const float scale = requested_render_scale();
+    camera_motion::on_present();
+    motion_blur::on_present();
+    bounced_light::on_present(scale);
     game::set_downscale(scale);
     const bool visible = g_settings.mode == Mode::On && g_settings.output == Output::Dlss && dlss::status().available;
     mip_bias::set_bias(visible && g_settings.mip_bias ? log2f(scale) + g_settings.mip_bias_offset : 0.0f);
@@ -645,19 +709,19 @@ void on_present() {
     shadow_noise::set_coarseness(visible && g_settings.coarse_shadow_noise && scale < 0.5f
                                     ? static_cast<int>(ceilf(0.5f / scale - 0.01f)) : 1);
     // Restore the game's value once the sub-rect path is no longer requested.
-    static bool blur_overridden;
-    static int saved_blur;
     if (int* blur = sym::ptr<int>(sym::Id::CV_r_MotionBlur)) {
         // Below native the blur breaks in the sub-rect; with DLAA it is optional: it runs before the resolve, and its
         // dithered samples are strongest at the screen edges while turning, exactly where DLSS has no history.
         if (scale < 0.999f || (visible && !g_settings.dlaa_motion_blur)) {
-            if (!blur_overridden)
-                saved_blur = *blur;
-            blur_overridden = true;
+            if (!g_blur_overridden || *blur != 0)  // not 0 while overridden: just set in the game's options
+                g_game_blur = *blur;
+            g_blur_overridden = true;
             *blur = 0;
-        } else if (blur_overridden) {
-            *blur = saved_blur;
-            blur_overridden = false;
+        } else {
+            if (g_blur_overridden)
+                *blur = g_game_blur;
+            g_blur_overridden = false;
+            g_game_blur = *blur;
         }
     }
     // Log when the game stops drawing its 3D scene (map, menus, loading) and when it resumes. On those frames there
@@ -798,6 +862,11 @@ bool on_taa_draw(ID3D11DeviceContext* ctx, const d3d11::TaaShader& taa) {
     const auto vel_depth = velocity_mask::depth_copy();
     // Reversed Z only: there the sky is exactly 0, a test the shader can trust.
     const float sky_bias = ds.depth_inverted ? g_settings.sky_bias : 0.0f;
+    // The camera's motion in double precision once it has proved itself, else the engine's matrix.
+    ID3D11Buffer* precise = camera_motion::matrix(ctx, b.cb, taa.reproj_offset, taa.reproj_row_major, rw, rh);
+    if (!g_settings.precise_camera)
+        precise = nullptr;
+    const float near_z = ds.depth_inverted ? camera_motion::near_z() : 0.0f;
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(ctx->Map(g_params, 0, D3D11_MAP_WRITE_DISCARD, 0, &m)))
         return fail("Map failed");
@@ -809,13 +878,14 @@ bool on_taa_draw(ID3D11DeviceContext* ctx, const d3d11::TaaShader& taa) {
         float scale[2];
         UINT vel_mask;
         float cut_mv;
-        float sky_depth, sky_bias, pad[2];
-    } params = {taa.reproj_offset / 16, taa.reproj_row_major ? 1u : 0u,
+        float sky_depth, sky_bias, near_z, vel_step;
+    } params = {precise ? 0u : taa.reproj_offset / 16, precise || taa.reproj_row_major ? 1u : 0u,
                 {1.0f / w, 1.0f / h}, {rw, rh},
                 {g_settings.mv_flip_x ? -1.0f : 1.0f, g_settings.mv_flip_y ? -1.0f : 1.0f},
                 {static_cast<float>(rw) / w, static_cast<float>(rh) / h},
                 vel_depth ? 1u : 0u, g_settings.cut_guard ? kCutMotion : 0.0f,
-                ds.depth_inverted ? g_settings.sky_depth : 0.0f, sky_bias, {}};
+                ds.depth_inverted ? g_settings.sky_depth : 0.0f, sky_bias,
+                g_settings.whole_strands ? near_z : 0.0f, velocity_format::promoted() ? 0.002f : 0.016f};
     static_assert(sizeof(params) == 64, "Params cbuffer");
     memcpy(m.pData, &params, sizeof(params));
     ctx->Unmap(g_params, 0);
@@ -842,7 +912,7 @@ bool on_taa_draw(ID3D11DeviceContext* ctx, const d3d11::TaaShader& taa) {
         ID3D11ShaderResourceView* srvs[5] = {b.colour, b.depth, b.velocity, vel_depth.Get(), hdr::excess(w, h)};
         ID3D11UnorderedAccessView* uavs[5] = {g_colour.uav, g_depth.uav, g_mv.uav, g_cut_uav,
                                               sky_bias > 0.0f ? g_bias.uav : nullptr};
-        ID3D11Buffer* cbs[2] = {b.cb, g_params};
+        ID3D11Buffer* cbs[2] = {precise ? precise : b.cb, g_params};
         const UINT zero[4] = {};
         ctx->ClearUnorderedAccessViewUint(g_cut_uav, zero);
         const D3D11_BOX prev_box = {0, 0, 0, 4, 1, 1}, fast_box = {4, 0, 0, 8, 1, 1};
@@ -975,8 +1045,15 @@ bool on_taa_draw(ID3D11DeviceContext* ctx, const d3d11::TaaShader& taa) {
 
         // Keep a full-size scene on the frame that falls back or changes to native AA.
         const bool write_dlss = ok && shown;
+        // The game's motion blur, on the finished picture (its own is off below 100%, see on_present).
+        ID3D11ShaderResourceView* image = g_out.srv;
+        if (write_dlss && subnative && !menu_bg && !in.reset && motion_blur_on()) {
+            const motion_blur::Inputs mb = {g_out.srv, g_mv.srv, b.depth, b.velocity, rw, rh, w, h, near_z};
+            if (ID3D11ShaderResourceView* drawn = motion_blur::draw(ctx, mb))
+                image = drawn;
+        }
         if (write_dlss)
-            hdr::on_scene_image(g_out.srv);
+            hdr::on_scene_image(image);
         else if (subnative)
             hdr::on_scene_unavailable();
         if (write_dlss || subnative) {
@@ -986,7 +1063,7 @@ bool on_taa_draw(ID3D11DeviceContext* ctx, const d3d11::TaaShader& taa) {
             ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             ctx->VSSetShader(g_writeback_vs, nullptr, 0);
             ctx->PSSetShader(write_dlss ? g_writeback_ps : g_fallback_ps, nullptr, 0);
-            ID3D11ShaderResourceView* scene = write_dlss ? g_out.srv : g_colour.srv;
+            ID3D11ShaderResourceView* scene = write_dlss ? image : g_colour.srv;
             ctx->PSSetShaderResources(0, 1, &scene);
             if (!write_dlss)
                 ctx->PSSetConstantBuffers(0, 1, &g_params);

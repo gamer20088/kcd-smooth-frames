@@ -77,6 +77,12 @@ void config_load(const std::wstring& path) {
     g_config.stable_menus = geti(L"dlss", L"stable_menus", g_config.stable_menus) != 0;
     g_config.far_shadows = geti(L"performance", L"far_shadows", g_config.far_shadows) != 0;
     g_config.dlaa_motion_blur = geti(L"dlss", L"dlaa_motion_blur", g_config.dlaa_motion_blur) != 0;
+    g_config.dlss_motion_blur = std::clamp(geti(L"dlss", L"dlss_motion_blur", -1), -1, 1);
+    g_config.precise_camera = geti(L"dlss", L"precise_camera", g_config.precise_camera) != 0;
+    g_config.whole_strands = geti(L"dlss", L"whole_strands", g_config.whole_strands) != 0;
+    g_config.fine_bounced_light = geti(L"dlss", L"fine_bounced_light", g_config.fine_bounced_light) != 0;
+    g_config.smooth_grass = geti(L"game_fixes", L"smooth_grass", g_config.smooth_grass) != 0;
+    g_config.smooth_water = geti(L"game_fixes", L"smooth_water", g_config.smooth_water) != 0;
     g_config.encore_fg_enabled = geti(L"encore", L"fg_enabled", g_config.encore_fg_enabled) != 0;
     g_config.replace_encore_menu = geti(L"ui", L"replace_encore_menu", g_config.replace_encore_menu) != 0;
     g_config.fg_toggle_key = static_cast<UINT>(std::clamp(geti(L"ui", L"fg_toggle_key", 0), 0, 255));
@@ -154,6 +160,12 @@ void config_save() {
     puti(L"dlss", L"stable_menus", g_config.stable_menus);
     puti(L"performance", L"far_shadows", g_config.far_shadows);
     puti(L"dlss", L"dlaa_motion_blur", g_config.dlaa_motion_blur);
+    puti(L"dlss", L"dlss_motion_blur", g_config.dlss_motion_blur);
+    puti(L"dlss", L"precise_camera", g_config.precise_camera);
+    puti(L"dlss", L"whole_strands", g_config.whole_strands);
+    puti(L"dlss", L"fine_bounced_light", g_config.fine_bounced_light);
+    puti(L"game_fixes", L"smooth_grass", g_config.smooth_grass);
+    puti(L"game_fixes", L"smooth_water", g_config.smooth_water);
     puti(L"encore", L"fg_enabled", g_config.encore_fg_enabled);
     puti(L"ui", L"replace_encore_menu", g_config.replace_encore_menu);
     puti(L"ui", L"fg_toggle_key", static_cast<int>(g_config.fg_toggle_key));

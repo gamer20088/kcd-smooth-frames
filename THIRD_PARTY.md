@@ -20,6 +20,11 @@ Committed here and built into dinput8.dll as resources (the menu's fonts; detail
 "Lighter far shadows" (`src/game/far_shadows.cpp`) follows the method and byte patterns of the
 [CPU Performance Patch](https://github.com/qahtni/kcd1-cpu-performance-patch) by mrtaxerman (public domain, The Unlicense).
 
+Committed here and compiled into dinput8.dll: the grass patch and the water ripple module of
+[kcd1-dlss](https://github.com/qahtni/kcd1-dlss) by mrtaxerman, commit 0c8170b (public domain, The Unlicense,
+`third_party/kcd1-dlss/LICENSE`). The hair velocity rules, the double-precision camera matrix, the blur after the upscaler
+and the bounced light finding follow the same project; the code for them is this project's own.
+
 Downloaded by the installer at install time, never included in this repository or its releases (official sources,
 SHA-256 pinned in `installer/setup.cpp` and `tools/Install-KCDSmoothFrames.ps1`):
 

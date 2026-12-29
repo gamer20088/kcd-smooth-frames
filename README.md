@@ -22,6 +22,7 @@ It changes how the game is drawn, not how it plays, and it doesn't edit the game
 | **Frame generation** | Smoother motion. Adds generated frames between the real ones (2x to 6x, or automatic toward a target FPS). |
 | **HDR** | Brighter sun, sky, fire and reflections on an HDR display, with separate brightness for the world and the menus. |
 | **Extras** | FPS limit, FPS counter, NVIDIA Reflex, texture sharpness and lighter far shadows. |
+| **Game fixes** | Nearby grass and water ripples move with every frame instead of about 30 times a second. |
 
 Frame generation uses the game's real motion data, keeps the HUD sharp, and pauses by itself on the map, in the
 inventory, in menus and on loading screens.
@@ -110,6 +111,8 @@ Turn off RTX HDR, Windows Auto HDR and other HDR mods for this game. Two at once
   of theirs is included.
 - **[CPU Performance Patch](https://github.com/qahtni/kcd1-cpu-performance-patch)** by mrtaxerman (public domain): the
   method behind "Lighter far shadows".
+- **[Native DLSS mod](https://github.com/qahtni/kcd1-dlss)** by mrtaxerman (public domain): the grass and water fixes, and
+  the ideas behind the steadier hair, exact camera motion, motion blur with DLSS and finer bounced light.
 - **NVIDIA**: DLSS, DLSS Frame Generation, Reflex and Streamline 2.14.16 (downloaded by the installer from NVIDIA's
   release), under NVIDIA's licenses.
 - [Dear ImGui](https://github.com/ocornut/imgui) (MIT), [MinHook](https://github.com/TsudaKageyu/minhook)

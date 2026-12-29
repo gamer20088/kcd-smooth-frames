@@ -47,6 +47,9 @@ struct Settings {
     // a menu covers the scene: DLAA shows the game's own TAA (made for that blur), DLSS SR holds the jitter still.
     bool stable_menus = true;
     bool dlaa_motion_blur = true;  // keep the game's motion blur under DLAA (it is always off below 100%)
+    int dlss_motion_blur = -1;     // below 100%: our blur on the DLSS image. 0/1, -1 = as the game's motion blur option
+    bool precise_camera = true;    // camera vectors from a double-precision matrix (renderer/camera_motion.h)
+    bool whole_strands = true;     // hair and beards move with the head (whole_velocity in kPrepareCS)
     // Reversed-Z depth the sky / far plane is reprojected at for its motion vectors ([dlss] sky_depth; 0 = 1e-6, the
     // former behaviour that left half the sky with zero vectors). See kPrepareCS.
     float sky_depth = 1e-4f;
@@ -72,6 +75,7 @@ struct Status {
 Settings& settings();
 const Status& status();
 void request_reset();
+bool motion_blur_on();  // the blur below 100% render scale is wanted
 
 // Render thread, from the Draw hook while the TAA shader is bound. Returns true if the engine's draw must be
 // skipped (our DLAA image was written instead).

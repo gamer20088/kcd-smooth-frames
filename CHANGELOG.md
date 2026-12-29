@@ -1,5 +1,27 @@
 # Changelog
 
+## v2.5.0
+
+**A better picture in motion, above all with DLSS.**
+
+- **Motion blur with DLSS.** Below full resolution DLSS had no motion blur, because the game's own blur breaks there.
+  The mod now draws it on the finished picture. It follows the game's Motion Blur option; the switch is **Delete >
+  Graphics > Motion blur**. DLAA still uses the game's own.
+- **Smoother grass and water ripples.** The game moves nearby grass and water ripples only about 30 times a second.
+  They now move with every frame.
+- **Steadier hair and beards** with DLSS and DLAA. Strands now move with the head instead of trailing behind it.
+- **More exact camera motion.** The game's own camera data isn't exact far from the map's corner, so close things
+  could appear to move while the camera stood still.
+- **Finer bounced light with DLSS** (switch on the Graphics page, on by default). DLSS also shrinks the light that
+  bounces into shaded places, which can make it blocky at low render quality. In a test at DLSS Quality it cost about
+  1% FPS.
+
+Tested in play on an RTX 3080 Ti in Rattay with DLSS and DLAA. Hair in conversations, water ripples and the new blur
+with HDR still need more play, so please report anything odd.
+
+The grass and water fixes, and the ideas for the rest, come from mrtaxerman's public domain [Native DLSS
+mod](https://github.com/qahtni/kcd1-dlss). Thank you!
+
 ## v2.4.0
 
 **A little more FPS.**
