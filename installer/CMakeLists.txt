@@ -3,7 +3,7 @@
 # Built by installer\build.cmd after the main build (needs ..\build\dinput8.dll).
 cmake_minimum_required(VERSION 3.24)
 project(kcd_smooth_frames_setup VERSION 2.5.5 LANGUAGES C CXX RC)
-set(VERSION_SUFFIX "-test1")  # as in ../CMakeLists.txt
+set(VERSION_SUFFIX "")  # "-test1" for a test build, as in ../CMakeLists.txt
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

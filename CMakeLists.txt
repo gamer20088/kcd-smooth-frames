@@ -2,7 +2,7 @@
 # Output is dinput8.dll: a proxy for System32\dinput8.dll that WHGame.dll loads from Bin\Win64.
 cmake_minimum_required(VERSION 3.24)
 project(kcd_clarity VERSION 2.5.5 LANGUAGES C CXX ASM_MASM)
-set(VERSION_SUFFIX "-test1")  # empty for a normal release; also in installer/CMakeLists.txt
+set(VERSION_SUFFIX "")  # empty for a normal release; also in installer/CMakeLists.txt
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

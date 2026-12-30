@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v2.5.5
+
+**Epic Games support, and no more black stripes with DLSS.**
 
 - **Fixed black stripes on water, hair and horse manes with DLSS**, seen at night near lamps and torches since v2.5.2.
   These surfaces also picked up the wrong lamps with DLSS in every earlier version; now they use the right ones. DLAA and
@@ -8,6 +10,12 @@
 - **The Epic Games version of the game now works**, thanks to
   [luisfelypehoffmanndev](https://github.com/luisfelypehoffmanndev), who found its addresses and tested DLSS and frame
   generation on it. The setup finds it by itself.
+
+Tested on Steam in fullscreen with DLSS Quality and 2x frame generation, by day and at night by a fire, next to a horse.
+I never got the stripes in my own game, so that fix is proven with a separate test program that shows the fault without
+it and none with it. I don't have the Epic Games version, so this exact release hasn't been run there. HDR wasn't tested
+again. If something looks wrong, please report it with your `kcd_clarity.log`. You can go back to
+[v2.5.4](https://github.com/gamer20088/kcd-smooth-frames/releases/tag/v2.5.4) at any time (Steam only).
 
 ## v2.5.4
 
