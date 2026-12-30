@@ -32,7 +32,8 @@ Every feature is optional. Prefer the game's own anti-aliasing? Pick **Game AA**
 ## What you need
 
 - Kingdom Come: Deliverance **version 1.9.8** from Steam or Epic Games. On Steam, the bottom left of the main menu
-  should say `1.9.8-404-504czj4`.
+  should say `1.9.8-404-504czj4`. The Epic Games version needs the
+  [test build](../../releases/tag/v2.5.5-test1) for now; the latest normal release is for Steam only.
 - An NVIDIA RTX graphics card with a recent driver. Frame generation isn't limited to the 40 and 50 series: it's tested on an RTX 3080 Ti. The 20 series should work too, but I haven't tested it.
 - Hardware-accelerated GPU scheduling switched on in Windows (for frame generation)
 - For HDR: an HDR display

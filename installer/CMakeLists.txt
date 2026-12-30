@@ -2,7 +2,8 @@
 # only the two runtimes the mod needs from their official GitHub releases, each checked against a pinned SHA-256.
 # Built by installer\build.cmd after the main build (needs ..\build\dinput8.dll).
 cmake_minimum_required(VERSION 3.24)
-project(kcd_smooth_frames_setup VERSION 2.5.4 LANGUAGES C CXX RC)
+project(kcd_smooth_frames_setup VERSION 2.5.5 LANGUAGES C CXX RC)
+set(VERSION_SUFFIX "-test1")  # as in ../CMakeLists.txt
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,6 +31,6 @@ add_executable(KCD-Smooth-Frames-Setup WIN32
 target_include_directories(KCD-Smooth-Frames-Setup PRIVATE ${miniz_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(KCD-Smooth-Frames-Setup PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS
-    SETUP_VERSION="${PROJECT_VERSION}" MOD_DLL_SHA256="${MOD_DLL_SHA256}")
+    SETUP_VERSION="${PROJECT_VERSION}${VERSION_SUFFIX}" MOD_DLL_SHA256="${MOD_DLL_SHA256}")
 target_link_libraries(KCD-Smooth-Frames-Setup PRIVATE winhttp bcrypt comctl32 shell32 ole32 shlwapi)
 target_link_options(KCD-Smooth-Frames-Setup PRIVATE /MANIFEST:NO)

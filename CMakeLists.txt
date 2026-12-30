@@ -1,7 +1,8 @@
 # KCD1 Clarity: DLSS for Kingdom Come: Deliverance. Built on Windows with MSVC (build.cmd).
 # Output is dinput8.dll: a proxy for System32\dinput8.dll that WHGame.dll loads from Bin\Win64.
 cmake_minimum_required(VERSION 3.24)
-project(kcd_clarity VERSION 2.5.4 LANGUAGES C CXX ASM_MASM)
+project(kcd_clarity VERSION 2.5.5 LANGUAGES C CXX ASM_MASM)
+set(VERSION_SUFFIX "-test1")  # empty for a normal release; also in installer/CMakeLists.txt
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -115,7 +116,7 @@ add_library(kcd_clarity SHARED
 set_target_properties(kcd_clarity PROPERTIES OUTPUT_NAME dinput8)
 target_include_directories(kcd_clarity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${DLSS_SDK_DIR}/include)
 target_compile_definitions(kcd_clarity PRIVATE
-    KC_VERSION="${PROJECT_VERSION}" WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+    KC_VERSION="${PROJECT_VERSION}${VERSION_SUFFIX}" WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_compile_options(kcd_clarity PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/W4;/permissive->")
 # No static import of d3d11/dxgi: the loader waits for the game to load d3d11.dll itself.
 # d3dcompiler (our shaders, TAA reflection) is delay-loaded so the proxy pulls in nothing at process start.
