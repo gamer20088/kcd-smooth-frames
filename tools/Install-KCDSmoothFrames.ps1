@@ -62,6 +62,24 @@ function Write-Step($m) { Write-Host "==> $m" -ForegroundColor Cyan }
 function Get-Sha($p) { (Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash.ToLowerInvariant() }
 
 # ---- Game folder --------------------------------------------------------------------------------------------------------
+# The folder with KingdomCome.exe in game folder $g, or nothing. The second game has an exe of the same name, so the Epic
+# folder counts only with the WHGame.dll the mod knows, or with the mod in it (it must stay removable).
+function Get-BinDir($g) {
+    $steam = Join-Path $g 'Bin\Win64'
+    if (Test-Path -LiteralPath (Join-Path $steam 'KingdomCome.exe')) { return $steam }
+    $epic = Join-Path $g 'Bin\Win64MasterMasterEpicPGO'
+    if (-not (Test-Path -LiteralPath (Join-Path $epic 'KingdomCome.exe'))) { return }
+    if (Test-Path -LiteralPath (Join-Path $epic '.kcd-encore\manifest.json')) { return $epic }
+    $dll = Join-Path $epic 'WHGame.dll'
+    if (-not (Test-Path -LiteralPath $dll)) { return }
+    $f = New-Object IO.BinaryReader ([IO.File]::Open($dll, 'Open', 'Read', 'ReadWrite'))
+    try {
+        $f.BaseStream.Position = 0x3C
+        $f.BaseStream.Position = $f.ReadUInt32() + 8
+        if ($f.ReadUInt32() -eq 0x69ccdca1) { return $epic }
+    } catch { return } finally { $f.Close() }
+}
+
 function Find-GameDir {
     $roots = @()
     foreach ($k in 'HKCU:\Software\Valve\Steam', 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam') {
@@ -84,10 +102,17 @@ function Find-GameDir {
         if (Test-Path $acf) {
             $dir = [regex]::Match((Get-Content $acf -Raw), '"installdir"\s+"([^"]+)"').Groups[1].Value
             $g = Join-Path $l "steamapps\common\$dir"
-            if (Test-Path (Join-Path $g 'Bin\Win64\KingdomCome.exe')) { return $g }
+            if (Get-BinDir $g) { return $g }
         }
     }
-    throw 'Kingdom Come: Deliverance not found through Steam. Pass -GameDir <...\KingdomComeDeliverance>.'
+    $epic = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\WOW6432Node\Epic Games\EpicGamesLauncher' -ErrorAction SilentlyContinue).AppDataPath
+    if (-not $epic) { $epic = Join-Path $env:ProgramData 'Epic\EpicGamesLauncher\Data' }
+    foreach ($item in (Get-ChildItem (Join-Path $epic 'Manifests\*.item') -ErrorAction SilentlyContinue)) {
+        $m = [regex]::Match((Get-Content -LiteralPath $item.FullName -Raw -Encoding UTF8), '"InstallLocation"\s*:\s*"([^"]+)"')
+        $g = $m.Groups[1].Value -replace '\\\\', '\'
+        if ($g -and (Get-BinDir $g)) { return $g }
+    }
+    throw 'Kingdom Come: Deliverance not found through Steam or Epic Games. Pass -GameDir <...\KingdomComeDeliverance>.'
 }
 
 # ---- Downloads ----------------------------------------------------------------------------------------------------------
@@ -271,8 +296,8 @@ function Show-Status($bin) {
 
 # ---- Main ---------------------------------------------------------------------------------------------------------------
 if (-not $GameDir) { $GameDir = Find-GameDir }
-$bin = Join-Path $GameDir 'Bin\Win64'
-if (-not (Test-Path (Join-Path $bin 'KingdomCome.exe'))) { throw "KingdomCome.exe not found in $bin" }
+$bin = Get-BinDir $GameDir
+if (-not $bin) { throw "Kingdom Come: Deliverance 1.9.8 (Steam or Epic Games) not found in $GameDir" }
 Write-Step "$Action in $bin"
 switch ($Action) {
     'Status'    { Show-Status $bin }

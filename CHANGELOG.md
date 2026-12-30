@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **The Epic Games version of the game now works**, thanks to
+  [luisfelypehoffmanndev](https://github.com/luisfelypehoffmanndev), who found its addresses and tested DLSS and frame
+  generation on it. The setup finds it by itself. On Epic, the game's own Antialiasing setting isn't greyed out yet.
+
 ## v2.5.4
 
 **No more restart after installing.**

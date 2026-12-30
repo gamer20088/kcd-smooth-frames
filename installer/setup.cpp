@@ -185,9 +185,57 @@ std::string slurp_text(const fs::path& p) {
     return f ? std::string(std::istreambuf_iterator<char>(f), {}) : std::string();
 }
 
-bool is_game_dir(const fs::path& g) {
+// Link time in a DLL's PE header, 0 if it can't be read.
+uint32_t pe_timestamp(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    uint32_t at = 0, head[3] = {};  // "PE\0\0", machine + sections, timestamp
+    if (!f.seekg(0x3C) || !f.read(reinterpret_cast<char*>(&at), 4) || !f.seekg(at) ||
+        !f.read(reinterpret_cast<char*>(head), sizeof(head)) || head[0] != 0x4550)
+        return 0;
+    return head[2];
+}
+
+// The folder with KingdomCome.exe in game folder g, empty if there is none. The second game has an exe of the same name,
+// so the Epic folder counts only with the WHGame.dll the mod knows (src/game/builds.h), or with the mod in it, which
+// must stay removable after a game update.
+fs::path bin_dir(const fs::path& g) {
+    constexpr uint32_t kEpicBuild = 0x69ccdca1;
     std::error_code ec;
-    return fs::exists(g / L"Bin" / L"Win64" / L"KingdomCome.exe", ec);
+    const fs::path steam = g / L"Bin" / L"Win64", epic = g / L"Bin" / L"Win64MasterMasterEpicPGO";
+    if (fs::exists(steam / L"KingdomCome.exe", ec)) return steam;
+    if (fs::exists(epic / L"KingdomCome.exe", ec) &&
+        (pe_timestamp(epic / L"WHGame.dll") == kEpicBuild || fs::exists(epic / L".kcd-encore" / L"manifest.json", ec)))
+        return epic;
+    return {};
+}
+
+bool is_game_dir(const fs::path& g) { return !bin_dir(g).empty(); }
+
+std::string unescape_backslashes(const std::string& p) {
+    std::string out;
+    for (size_t i = 0; i < p.size(); ++i) {
+        if (p[i] == '\\' && i + 1 < p.size() && p[i + 1] == '\\') ++i;
+        out += p[i];
+    }
+    return out;
+}
+
+// The Epic launcher keeps one JSON file per installed game.
+fs::path find_epic_game() {
+    std::wstring data = reg_string(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Epic Games\\EpicGamesLauncher", L"AppDataPath");
+    if (data.empty())
+        if (const wchar_t* p = _wgetenv(L"ProgramData")) data = std::wstring(p) + L"\\Epic\\EpicGamesLauncher\\Data";
+    std::error_code ec;
+    const std::regex re("\"InstallLocation\"\\s*:\\s*\"([^\"]+)\"");
+    for (fs::directory_iterator it(fs::path(data) / L"Manifests", ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().extension() != L".item") continue;
+        const std::string item = slurp_text(it->path());
+        std::smatch m;
+        if (!std::regex_search(item, m, re)) continue;
+        const fs::path g = widen(unescape_backslashes(m[1]));
+        if (is_game_dir(g)) return g;
+    }
+    return {};
 }
 
 fs::path find_game() {
@@ -204,13 +252,7 @@ fs::path find_game() {
         std::string vdf = slurp_text(r / L"steamapps" / L"libraryfolders.vdf");
         std::regex re("\"path\"\\s+\"([^\"]+)\"");
         for (std::sregex_iterator it(vdf.begin(), vdf.end(), re), end; it != end; ++it) {
-            std::string p = (*it)[1];
-            std::string unesc;
-            for (size_t i = 0; i < p.size(); ++i) {
-                if (p[i] == '\\' && i + 1 < p.size() && p[i + 1] == '\\') ++i;
-                unesc += p[i];
-            }
-            libs.emplace_back(widen(unesc));
+            libs.emplace_back(widen(unescape_backslashes((*it)[1])));
         }
     }
     for (const auto& l : libs) {
@@ -221,10 +263,10 @@ fs::path find_game() {
             if (is_game_dir(g)) return g;
         }
     }
-    return {};
+    return find_epic_game();
 }
 
-// Accepts the game folder, Bin, Bin\Win64 or the exe's folder.
+// Accepts the game folder, Bin or the exe's folder.
 fs::path normalize_game_dir(fs::path p) {
     for (int up = 0; up < 3 && !p.empty(); ++up) {
         if (is_game_dir(p)) return p;
@@ -686,7 +728,7 @@ int run_cli(int argc, wchar_t** argv) {
     try {
         fs::path g = game.empty() ? find_game() : normalize_game_dir(game);
         if (g.empty()) fail(L"Kingdom Come: Deliverance not found. Pass --game <folder>.");
-        fs::path bin = g / L"Bin" / L"Win64";
+        fs::path bin = bin_dir(g);
         fs::path c = cache.empty() ? fs::path(_wgetenv(L"LOCALAPPDATA")) / L"KCDSmoothFrames" / L"cache" : fs::path(cache);
         log(L"Game: " + g.wstring());
         if (action == L"install") {
@@ -728,9 +770,9 @@ void refresh() {
     bool have = !g_game_dir.empty();
     Status st;
     if (have) {
-        try { st = get_status(g_game_dir / L"Bin" / L"Win64"); } catch (const std::exception& e) { st.text = widen(e.what()); }
+        try { st = get_status(bin_dir(g_game_dir)); } catch (const std::exception& e) { st.text = widen(e.what()); }
     } else {
-        st.text = L"Kingdom Come: Deliverance was not found through Steam.";
+        st.text = L"Kingdom Come: Deliverance was not found through Steam or Epic Games.";
     }
     SetWindowTextW(g_status, st.text.c_str());
     SetWindowTextW(g_install, st.mod_installed && !(st.mod_current && st.runtime_ok) ? L"Update" :
@@ -745,12 +787,13 @@ void start(bool do_install) {
     if (g_busy.exchange(true)) return;
     refresh();
     SendMessageW(g_log, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
-    fs::path bin = g_game_dir / L"Bin" / L"Win64";
+    fs::path bin = bin_dir(g_game_dir);
     std::thread([bin, do_install] {
         Log log = post_log;
         Progress progress = [](int pct) { PostMessageW(g_wnd, WM_APP_PROGRESS, WPARAM(pct), 0); };
         bool ok = true;
         try {
+            if (bin.empty()) fail(L"The game is no longer in that folder.");
             const fs::path cache = fs::path(_wgetenv(L"LOCALAPPDATA")) / L"KCDSmoothFrames" / L"cache";
             if (do_install) {
                 install(bin, cache, false,
@@ -786,8 +829,8 @@ void browse() {
             if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
                 fs::path g = normalize_game_dir(p);
                 if (g.empty())
-                    MessageBoxW(g_wnd, L"That folder doesn't contain Bin\\Win64\\KingdomCome.exe.", L"KCD Smooth Frames Setup",
-                                MB_OK | MB_ICONINFORMATION);
+                    MessageBoxW(g_wnd, L"That folder doesn't contain Kingdom Come: Deliverance 1.9.8 from Steam or Epic Games.",
+                                L"KCD Smooth Frames Setup", MB_OK | MB_ICONINFORMATION);
                 else
                     g_game_dir = g;
                 CoTaskMemFree(p);

@@ -31,8 +31,8 @@ Every feature is optional. Prefer the game's own anti-aliasing? Pick **Game AA**
 
 ## What you need
 
-- Kingdom Come: Deliverance **version 1.9.8** from Steam. The bottom left of the main menu should say
-  `1.9.8-404-504czj4`. The Epic Games version doesn't work yet.
+- Kingdom Come: Deliverance **version 1.9.8** from Steam or Epic Games. On Steam, the bottom left of the main menu
+  should say `1.9.8-404-504czj4`.
 - An NVIDIA RTX graphics card with a recent driver. Frame generation isn't limited to the 40 and 50 series: it's tested on an RTX 3080 Ti. The 20 series should work too, but I haven't tested it.
 - Hardware-accelerated GPU scheduling switched on in Windows (for frame generation)
 - For HDR: an HDR display
@@ -113,6 +113,7 @@ Turn off RTX HDR, Windows Auto HDR and other HDR mods for this game. Two at once
   method behind the cheaper far shadows.
 - **[Native DLSS mod](https://github.com/qahtni/kcd1-dlss)** by mrtaxerman (public domain): the grass and water fixes, and
   the ideas behind the steadier hair, exact camera motion, motion blur with DLSS and finer bounced light.
+- **[luisfelypehoffmanndev](https://github.com/luisfelypehoffmanndev)**: support for the Epic Games version.
 - **[MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker)** by Michael Robles (MIT): the idea behind the lower input delay in
   v2.5.1. The code here is this mod's own.
 - **NVIDIA**: DLSS, DLSS Frame Generation, Reflex and Streamline 2.14.16 (downloaded by the installer from NVIDIA's
