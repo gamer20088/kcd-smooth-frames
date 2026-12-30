@@ -178,14 +178,14 @@ bool g_failed;
 double g_frame_time;  // seconds, smoothed
 LARGE_INTEGER g_last;
 
-// r_MotionBlurShutterSpeed (default 250) and r_MotionBlurCameraMotionScale (0.2), the engine's own variables (1.9.8).
-constexpr uintptr_t kShutterRva = 0x358FCF8, kCameraScaleRva = 0x3786EB8;
-float engine_float(uintptr_t rva, float lo, float hi, float fallback) {
+// r_MotionBlurShutterSpeed (default 250) and r_MotionBlurCameraMotionScale (0.2), the engine's own variables
+// (addresses in builds.h).
+float engine_float(uint32_t builds::Build::*address, float lo, float hi, float fallback) {
     const sym::Status& s = sym::status();
     if (!s.known_build || !s.module_base)
         return fallback;
     float v;
-    memcpy(&v, reinterpret_cast<const void*>(s.module_base + rva), 4);
+    memcpy(&v, reinterpret_cast<const void*>(s.module_base + s.build->*address), 4);
     return v >= lo && v <= hi ? v : fallback;
 }
 
@@ -269,8 +269,8 @@ ID3D11ShaderResourceView* draw(ID3D11DeviceContext* ctx, const Inputs& in) {
     if (!ok || FAILED(ctx->Map(g_params, 0, D3D11_MAP_WRITE_DISCARD, 0, &m)))
         return nullptr;
     // Exposure time / frame time, as the engine's ComputeMotionScale.
-    const float shutter = engine_float(kShutterRva, 10.0f, 10000.0f, 250.0f);
-    const float camera = engine_float(kCameraScaleRva, 0.0f, 1.0f, 0.2f);
+    const float shutter = engine_float(&builds::Build::shutter, 10.0f, 10000.0f, 250.0f);
+    const float camera = engine_float(&builds::Build::camera_scale, 0.0f, 1.0f, 0.2f);
     const float scale = static_cast<float>(std::min(1.0 / (shutter * std::max(g_frame_time, 1e-3)), 1.0));
     struct {
         UINT render[2], output[2];

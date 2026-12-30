@@ -5,18 +5,19 @@
 #include <cstring>
 
 #include "core/log.h"
+#include "game/builds.h"
 
 namespace kc::blur_switch {
 
 namespace {
-constexpr uint32_t kVariable = 0x3786EC8;  // r_MotionBlur
 // cmp dword ptr [rip+x], reg: address of the instruction, opcode bytes before the displacement.
 struct Site {
     uint32_t at;
     uint8_t length;
     uint8_t opcode[3];
 };
-constexpr Site kSites[] = {{0x29CAEA, 3, {0x44, 0x39, 0x3D}}, {0x34A4EF, 2, {0x39, 0x1D}}, {0x34A93A, 2, {0x39, 0x1D}}};
+// The three readers, in the order of builds::Build::blur_sites (their addresses are filled in by install).
+constexpr Site kShapes[] = {{0, 3, {0x44, 0x39, 0x3D}}, {0, 2, {0x39, 0x1D}}, {0, 2, {0x39, 0x1D}}};
 volatile LONG* g_value;
 
 uint8_t* alloc_near(uint8_t* near_to) {
@@ -44,40 +45,45 @@ bool install(uint8_t* whgame) {
         return g_value != nullptr;
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(whgame);
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(whgame + dos->e_lfanew);
-    bool same = nt->OptionalHeader.SizeOfImage > kVariable + 4;
-    for (const Site& s : kSites) {
+    const builds::Build* build = builds::find(nt->FileHeader.TimeDateStamp);
+    const uint32_t variable = build ? build->motion_blur : 0;
+    Site sites[3] = {kShapes[0], kShapes[1], kShapes[2]};
+    for (int i = 0; build && i < 3; ++i)
+        sites[i].at = build->blur_sites[i];
+    bool same = build && nt->OptionalHeader.SizeOfImage > variable + 4;
+    for (const Site& s : sites) {
         int32_t rel = 0;
         if (same)
             memcpy(&rel, whgame + s.at + s.length, 4);
-        same = same && memcmp(whgame + s.at, s.opcode, s.length) == 0 && s.at + s.length + 4 + rel == kVariable;
+        same = same && memcmp(whgame + s.at, s.opcode, s.length) == 0 && s.at + s.length + 4 + rel == variable;
     }
     if (!same) {
         logf("motion blur switch: game code differs, using the game's variable");
         return false;
     }
-    uint8_t* page = alloc_near(whgame + kSites[0].at);
+    uint8_t* page = alloc_near(whgame + sites[0].at);
     if (!page)
         return false;
     int32_t rel[3];
     for (int i = 0; i < 3; ++i) {
-        const int64_t d = page - (whgame + kSites[i].at + kSites[i].length + 4);
+        const int64_t d = page - (whgame + sites[i].at + sites[i].length + 4);
         rel[i] = static_cast<int32_t>(d);
         if (rel[i] != d) {
             VirtualFree(page, 0, MEM_RELEASE);
             return false;
         }
     }
-    memcpy(page, whgame + kVariable, 4);
+    memcpy(page, whgame + variable, 4);
     DWORD old[3];
     int open = 0;
-    while (open < 3 && VirtualProtect(whgame + kSites[open].at, 8, PAGE_EXECUTE_READWRITE, &old[open]))
+    while (open < 3 && VirtualProtect(whgame + sites[open].at, 8, PAGE_EXECUTE_READWRITE, &old[open]))
         ++open;
     if (open == 3)
         for (int i = 0; i < 3; ++i)
-            memcpy(whgame + kSites[i].at + kSites[i].length, &rel[i], 4);
+            memcpy(whgame + sites[i].at + sites[i].length, &rel[i], 4);
     for (int i = open - 1; i >= 0; --i) {
         DWORD ignored;
-        VirtualProtect(whgame + kSites[i].at, 8, old[i], &ignored);
+        VirtualProtect(whgame + sites[i].at, 8, old[i], &ignored);
     }
     FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
     if (open != 3) {

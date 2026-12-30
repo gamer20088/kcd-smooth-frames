@@ -32,10 +32,23 @@ int main() {
         printf("%s %s\n", ok ? "ok" : "FAIL", what);
         failed += !ok;
     };
-    std::vector<unsigned char> image(kConsoleRva + sizeof(void*));
+    for (const builds::Build& b : builds::kBuilds) {  // the guard's own operands must lead to the listed addresses
+        int32_t console, active;
+        memcpy(&console, b.guard_bytes + 3, 4);
+        memcpy(&active, b.guard_bytes + 16, 4);
+        uint32_t mode = 0;
+        for (const auto& d : b.data)
+            if (d.id == builds::Id::g_AntialiasingModeActive)
+                mode = d.rva;
+        check(b.guard + 7 + console == b.console && b.guard + 20 + active == mode && builds::find(b.timestamp) == &b, b.name);
+    }
+    check(!builds::find(0), "no other build is known");
+    const builds::Build& build = builds::kBuilds[0];
+    std::vector<unsigned char> image(build.console + sizeof(void*));
+    symbols.build = &build;
     symbols.module_base = reinterpret_cast<uintptr_t>(image.data());
     symbols.known_build = true;
-    memcpy(image.data() + kGuardRva, kGuard, sizeof kGuard);
+    memcpy(image.data() + build.guard, build.guard_bytes, sizeof build.guard_bytes);
     std::thread render([] {
         set_int("mode", 1);
         set_int("mode", 2);
@@ -47,7 +60,7 @@ int main() {
     methods[kGetCVar] = reinterpret_cast<void*>(&find);
     auto* table = methods;
     auto** con = &table;
-    memcpy(image.data() + kConsoleRva, &con, sizeof con);
+    memcpy(image.data() + build.console, &con, sizeof con);
     run_main_thread();
     check(!pending() && calls == 1 && get_int("mode", -1) == 2, "only latest request applied once");
     get_int("ours", -1);

@@ -11,7 +11,8 @@ namespace kc::menu_page {
 
 namespace {
 
-// WHGame.dll 1.9.8: CSystem's vtable, its two XML loaders (both 40 bytes of code) and gEnv->pCryPak.
+// WHGame.dll 1.9.8 from Steam: CSystem's vtable, its two XML loaders (both 40 bytes of code) and gEnv->pCryPak.
+// Not known for the Epic build: install() sees other code there and leaves the row as it is.
 constexpr uint32_t kSystemVtable = 0x268A6A8, kFromBuffer = 0xEA3D70, kFromFile = 0xEA3D98, kPak = 0x29D1710;
 // SetDisable greys only the row's name, and a disabled row is still highlighted: a white stroke behind it, a near-black
 // name, a golden value. So the stroke and arrows are hidden, the value is dimmed to the name's grey, and the row gets a

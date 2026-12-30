@@ -77,9 +77,12 @@ void resolve_all() {
     auto nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
     g_status.module_base = base;
     g_status.module_timestamp = nt->FileHeader.TimeDateStamp;
-    g_status.known_build = g_status.module_timestamp == kcd::sym::kTimestamp_WHGame;
+    g_status.build = builds::find(g_status.module_timestamp);
+    g_status.known_build = g_status.build != nullptr;
     logf("symbols: WHGame.dll at 0x%llx, timestamp 0x%08x (%s)", (unsigned long long)base,
-         g_status.module_timestamp, g_status.known_build ? "known build" : "UNKNOWN build");
+         g_status.module_timestamp, g_status.known_build ? g_status.build->name : "UNKNOWN build");
+    // kcd_symbols.h holds the RVAs of the build it was generated from; builds.h has the data ones of each build.
+    const bool generated = g_status.module_timestamp == kcd::sym::kTimestamp_WHGame;
 
     const uint8_t* text = nullptr;
     size_t text_size = 0;
@@ -107,13 +110,18 @@ void resolve_all() {
                 logf("symbols: %s pattern matched %zu times", s.name, hits.size());
             }
         }
-        if (!a && g_status.known_build) {
-            a = base + s.rva;
+        uint32_t rva = generated ? s.rva : 0;
+        if (g_status.build)
+            for (const auto& d : g_status.build->data)
+                if (static_cast<size_t>(d.id) == i)
+                    rva = d.rva;
+        if (!a && rva) {
+            a = base + rva;
             how = "rva";
             ++g_status.by_rva;
         }
-        if (a && g_status.known_build && a != base + s.rva)
-            logf("symbols: %s found at rva 0x%llx, db says 0x%x", s.name, (unsigned long long)(a - base), s.rva);
+        if (a && rva && a != base + rva)
+            logf("symbols: %s found at rva 0x%llx, db says 0x%x", s.name, (unsigned long long)(a - base), rva);
         g_addr[i] = a;
         if (a)
             ++g_status.resolved;
