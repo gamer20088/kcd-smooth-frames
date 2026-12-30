@@ -68,9 +68,9 @@ bool reflect_cs(const void* code, SIZE_T size, Shader* out);
 struct Status {
     bool enabled = true;
     bool ssdo_noise = true;  // SSDO noise tiling fix (needs enabled too)
-    uint32_t ps_seen = 0, vs_seen = 0;
+    uint32_t ps_seen = 0, vs_seen = 0, tiled_seen = 0;
     uint64_t ps_fixed = 0, vs_fixed = 0, shrunk = 0, non_screen = 0, bloom_fixed = 0,
-             dof_shrunk = 0, edge_padded = 0, ssdo_noise_fixed = 0;
+             tiled_fixed = 0, dof_shrunk = 0, edge_padded = 0, ssdo_noise_fixed = 0;
 };
 Status& status();
 
@@ -125,6 +125,29 @@ inline UINT tiled_groups(UINT groups, float size, float scale) {
     return n < 1 ? 1 : n < groups ? n : groups;
 }
 void dispatch(ID3D11DeviceContext* ctx, const Shader& cs, UINT x, UINT y, UINT z, DispatchFn original);
+
+// Forward-lit materials (TiledForwardShading: water, hair, eyes, glass) read the light list that CS writes, one row of
+// ceil(full width / 8) tiles after the other. They look their tile up as ScreenTC * T with T = ceil(PS_ScreenSize.xy / 8),
+// but as in the fog ScreenTC already spans 0..s and PS_ScreenSize.xy is the scaled viewport: the wrong tile, and rows of
+// the wrong length. Below scale 1 they got other tiles' lights, and once only the sub-rect's tiles were written (v2.5.2)
+// every third row or so hit tiles nobody writes: dark horizontal bands at Quality. Fix: PS_ScreenSize.xy = the full size.
+// Scoped around any kind of draw.
+struct ForwardPS {
+    uint16_t slot = 0xffff, offset = 0;  // PS_ScreenSize; 0xffff: the shader does not read the light list
+};
+ForwardPS reflect_forward_ps(const void* code, SIZE_T size);
+class TiledForwardDraw {
+  public:
+    TiledForwardDraw(ID3D11DeviceContext* ctx, ForwardPS ps);
+    ~TiledForwardDraw();
+    TiledForwardDraw(const TiledForwardDraw&) = delete;
+    TiledForwardDraw& operator=(const TiledForwardDraw&) = delete;
+
+  private:
+    ID3D11DeviceContext* ctx_;
+    ID3D11Buffer* engine_ = nullptr;  // bound again afterwards
+    UINT slot_ = 0;
+};
 
 // Gather DOF composite draws so far (render thread). It runs before the engine's anti-aliasing resolve, so DLSS
 // sees the blurred image; taa_dlss compares the count at each TAA draw to know whether this frame was blurred.

@@ -162,6 +162,26 @@ bool reflect_ps(const void* code, SIZE_T size, Shader* out) {
     return true;
 }
 
+ForwardPS reflect_forward_ps(const void* code, SIZE_T size) {
+    ForwardPS out;
+    if (!contains(code, size, "TileLightIndices") || !contains(code, size, "PS_ScreenSize"))
+        return out;
+    ID3D11ShaderReflection* r = nullptr;
+    if (FAILED(D3DReflect(code, size, __uuidof(ID3D11ShaderReflection), reinterpret_cast<void**>(&r))))
+        return out;
+    D3D11_SHADER_INPUT_BIND_DESC list;
+    UINT slot = 0, offset = 0;
+    if (SUCCEEDED(r->GetResourceBindingDescByName("TileLightIndices", &list)) &&
+        find_var(r, "PS_ScreenSize", &slot, &offset) && offset % 16 == 0 && offset < 0xffff) {
+        out.slot = static_cast<uint16_t>(slot);
+        out.offset = static_cast<uint16_t>(offset);
+        if (!g_status.tiled_seen++)
+            logf("screen_size_fix: forward-lit PS: PS_ScreenSize cb%u +%u", slot, offset);
+    }
+    r->Release();
+    return out;
+}
+
 bool reflect_cs(const void* code, SIZE_T size, Shader* out) {
     if (!contains(code, size, "FrustumTL") || !contains(code, size, "ProjParams") ||
         !contains(code, size, "TiledLightsCullInfo"))
@@ -992,6 +1012,54 @@ bool draw_dof(ID3D11DeviceContext* ctx, const Shader* ps, const Shader* vs, UINT
     return true;
 }
 
+static Patch g_forward_patch;
+
+TiledForwardDraw::TiledForwardDraw(ID3D11DeviceContext* ctx, ForwardPS ps) : ctx_(ctx) {
+    if (ps.slot == 0xffff || !g_status.enabled)
+        return;
+    const game::Vec2 s = game::current_viewport_scale(), full = game::native_size();
+    if ((s.x >= 0.999f && s.y >= 0.999f) || full.x <= 0 || full.y <= 0)
+        return;
+    slot_ = ps.slot;
+    ctx->PSGetConstantBuffers(slot_, 1, &engine_);
+    ID3D11Buffer* b = engine_ && engine_ != g_forward_patch.copy  // a draw within a draw
+                          ? g_forward_patch.make(ctx, engine_, ps.offset, full.x, full.y)
+                          : nullptr;
+    if (b) {
+        ctx->PSSetConstantBuffers(slot_, 1, &b);
+        if (!g_status.tiled_fixed++)
+            logf("screen_size_fix: forward-lit materials (water, hair) read their own light tiles");
+    } else if (engine_) {
+        engine_->Release();
+        engine_ = nullptr;
+    }
+}
+
+TiledForwardDraw::~TiledForwardDraw() {
+    if (!engine_)
+        return;
+    ctx_->PSSetConstantBuffers(slot_, 1, &engine_);
+    engine_->Release();
+}
+
+// The light list keeps whatever it held in the tiles that are not lit any more, zeros (= the first light, over and over)
+// in a new one. Whoever reads them should find an empty tile: index 255, the engine's end mark.
+static void clear_light_list(ID3D11DeviceContext* ctx) {
+    ID3D11UnorderedAccessView* uavs[8]{};
+    ctx->CSGetUnorderedAccessViews(0, 8, uavs);
+    for (ID3D11UnorderedAccessView* uav : uavs) {
+        if (!uav)
+            continue;
+        D3D11_UNORDERED_ACCESS_VIEW_DESC d;
+        uav->GetDesc(&d);
+        if (d.ViewDimension == D3D11_UAV_DIMENSION_BUFFER) {
+            const UINT none[4] = {255, 255, 255, 255};
+            ctx->ClearUnorderedAccessViewUint(uav, none);
+        }
+        uav->Release();
+    }
+}
+
 static ViewProjPatch g_tiled_patch;
 
 void dispatch(ID3D11DeviceContext* ctx, const Shader& cs, UINT x, UINT y, UINT z, DispatchFn original) {
@@ -1034,6 +1102,13 @@ void dispatch(ID3D11DeviceContext* ctx, const Shader& cs, UINT x, UINT y, UINT z
             if (!logged && (cx != x || cy != y)) {
                 logged = true;
                 logf("screen_size_fix: main lighting %ux%u tiles instead of %ux%u", cx, cy, x, y);
+            }
+            static UINT last[4];
+            const UINT now[4] = {x, y, cx, cy};
+            if (memcmp(last, now, sizeof(now)) != 0) {
+                memcpy(last, now, sizeof(now));
+                if (cx != x || cy != y)
+                    clear_light_list(ctx);
             }
             x = cx, y = cy;
         }

@@ -108,6 +108,7 @@ static const TaaShader* g_bound_taa;       // render thread: g_bound_ps if it is
 static const TaaShader* g_last_taa;
 static std::vector<screen_size_fix::Shader> g_fix;   // guarded by g_mutex, never reallocated (reserve)
 static const screen_size_fix::Shader* g_bound_fix;  // render thread
+static screen_size_fix::ForwardPS g_bound_forward;  // render thread
 static std::vector<screen_size_fix::Shader> g_fix_vs;  // guarded by g_mutex, never reallocated (reserve)
 static ID3D11VertexShader* g_bound_vs;              // render thread
 static const screen_size_fix::Shader* g_bound_fix_vs;
@@ -211,6 +212,9 @@ static HRESULT STDMETHODCALLTYPE hk_create_pixel_shader(ID3D11Device* device, co
         TaaShader t;
         const bool fixed = screen_size_fix::reflect_ps(code, size, &f), taa = reflect_taa(code, size, &t);
         tag.listed = fixed || taa;
+        const screen_size_fix::ForwardPS forward = screen_size_fix::reflect_forward_ps(code, size);
+        tag.forward_slot = forward.slot;
+        tag.forward_offset = forward.offset;
         shader_tag::set(*out, tag);
         if (fixed) {
             f.shader = *out;
@@ -502,6 +506,7 @@ static void STDMETHODCALLTYPE hk_draw_indexed(ID3D11DeviceContext* ctx, UINT cou
     UiDepthDraw ui_depth(ctx);
     canary_before_draw(ctx);
     SubrectDraw subrect(ctx);
+    screen_size_fix::TiledForwardDraw forward(ctx, t_inside ? screen_size_fix::ForwardPS{} : g_bound_forward);
     draw_and_capture_ui(ctx, false, count, 'I', [&] { o_draw_indexed(ctx, count, start, base); });
 }
 
@@ -511,6 +516,7 @@ static void STDMETHODCALLTYPE hk_draw_indexed_instanced(ID3D11DeviceContext* ctx
     UiDepthDraw ui_depth(ctx);
     canary_before_draw(ctx);
     SubrectDraw subrect(ctx);
+    screen_size_fix::TiledForwardDraw forward(ctx, t_inside ? screen_size_fix::ForwardPS{} : g_bound_forward);
     draw_and_capture_ui(ctx, false, count, 'J', [&] { o_draw_indexed_instanced(ctx, count, instances, start, base, start_instance); });
 }
 
@@ -520,6 +526,7 @@ static void STDMETHODCALLTYPE hk_draw_instanced(ID3D11DeviceContext* ctx, UINT c
     UiDepthDraw ui_depth(ctx);
     canary_before_draw(ctx);
     SubrectDraw subrect(ctx);
+    screen_size_fix::TiledForwardDraw forward(ctx, t_inside ? screen_size_fix::ForwardPS{} : g_bound_forward);
     draw_and_capture_ui(ctx, false, count, 'N', [&] { o_draw_instanced(ctx, count, instances, start, start_instance); });
 }
 
@@ -569,6 +576,7 @@ static void STDMETHODCALLTYPE hk_ps_set_shader(ID3D11DeviceContext* ctx, ID3D11P
         g_ps_slots = tag.slots;
         g_ps_hash = tag.hash;
         g_bound_tone_map = tag.tone_map;
+        g_bound_forward = {tag.forward_slot, tag.forward_offset};
         g_bound_subrect = {tag.kind, tag.replacement};
         g_bound_taa = nullptr;
         g_bound_fix = nullptr;
@@ -616,6 +624,7 @@ static void STDMETHODCALLTYPE hk_draw(ID3D11DeviceContext* ctx, UINT count, UINT
     UiDepthDraw ui_depth(ctx);
     canary_before_draw(ctx);  // also the TAA draw's inputs (our DLSS path reads them too)
     SubrectDraw subrect(ctx);
+    screen_size_fix::TiledForwardDraw forward(ctx, t_inside ? screen_size_fix::ForwardPS{} : g_bound_forward);
     if (g_bound_taa && !t_inside)
         canary::on_taa_draw();
     if (g_bound_taa && !t_inside) {

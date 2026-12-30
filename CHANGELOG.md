@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Fixed black stripes on water, hair and horse manes with DLSS**, seen at night near lamps and torches since v2.5.2.
+  These surfaces also picked up the wrong lamps with DLSS in every earlier version; now they use the right ones. DLAA and
+  Game AA never had this. Thanks to luisfelypehoffmanndev for the report and the tests.
 - **The Epic Games version of the game now works**, thanks to
   [luisfelypehoffmanndev](https://github.com/luisfelypehoffmanndev), who found its addresses and tested DLSS and frame
   generation on it. The setup finds it by itself.

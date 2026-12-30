@@ -16,6 +16,8 @@ struct Tag {
     ID3D11PixelShader* replacement = nullptr;          // owned by subrect_fixes for the process lifetime
     hdr::ToneMap tone_map = hdr::ToneMap::None;        // PS: the engine's final tone mapping (renderer/hdr.h)
     bool listed = true;  // in one of d3d11_hooks' fix lists (they need a lock and a search); unknown shaders: look
+    uint16_t forward_slot = 0xffff, forward_offset = 0;  // PS: PS_ScreenSize of a shader that reads the light list
+                                                         // (screen_size_fix::TiledForwardDraw), 0xffff: not one
     uint32_t hash = 0;  // first 4 bytes of the DXBC checksum: names the shader in logs, stable across runs
 };
 // The DXBC container's checksum (bytes 4-19, MD5-based) is computed by the compiler: free to read.
