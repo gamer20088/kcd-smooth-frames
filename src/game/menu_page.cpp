@@ -5,15 +5,15 @@
 #include <cstring>
 
 #include "core/log.h"
+#include "game/builds.h"
 #include "game/cvars.h"
 
 namespace kc::menu_page {
 
 namespace {
 
-// WHGame.dll 1.9.8 from Steam: CSystem's vtable, its two XML loaders (both 40 bytes of code) and gEnv->pCryPak.
-// Not known for the Epic build: install() sees other code there and leaves the row as it is.
-constexpr uint32_t kSystemVtable = 0x268A6A8, kFromBuffer = 0xEA3D70, kFromFile = 0xEA3D98, kPak = 0x29D1710;
+// gEnv->pCryPak is this far before gEnv->pConsole (builds.h): eleven pointers, the same in every build of 1.9.8.
+constexpr uint32_t kPakBeforeConsole = 0x58;
 // SetDisable greys only the row's name, and a disabled row is still highlighted: a white stroke behind it, a near-black
 // name, a golden value. So the stroke and arrows are hidden, the value is dimmed to the name's grey, and the row gets a
 // type the menu's script does not know: it recolours and changes rows by type, so this one keeps its look under the mouse.
@@ -29,6 +29,7 @@ constexpr Dim kDim[] = {{"ksf_aa_type", "_root.Container0.SW_AA.type", "string",
                         {"ksf_aa_value", "_root.Container0.SW_AA.tfValue._alpha", "int", "55"}};
 constexpr int kFromBufferSlot = 111, kFromFileSlot = 112;
 constexpr int kOpen = 37, kRead = 40, kSize = 47, kClose = 56;  // ICryPak: FOpen, FRead (bytes), FGetSize, FClose
+// CSystem's two XML loaders, all of their code: found by it, and CSystem's vtable by the two of them side by side.
 constexpr uint8_t kFromBufferCode[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0x89, 0xB0, 0x08, 0x00, 0x00, 0x48,
                                        0x8B, 0xDA, 0x8A, 0x44, 0x24, 0x60, 0x88, 0x44, 0x24, 0x20, 0x4C, 0x8B, 0x11, 0x41,
                                        0xFF, 0x52, 0x10, 0x48, 0x8B, 0xC3, 0x48, 0x83, 0xC4, 0x30, 0x5B, 0xC3};
@@ -45,7 +46,7 @@ using Read = size_t(__fastcall*)(void* pak, void* to, size_t size, void* file);
 using Size = size_t(__fastcall*)(void* pak, void* file);
 using Close = int(__fastcall*)(void* pak, void* file);
 
-uint8_t* g_game;
+void** g_pak;  // &gEnv->pCryPak; set once installed
 bool g_can_dim;  // the main menu has the variables of kDim
 FromFile g_from_file;
 FromBuffer g_from_buffer;
@@ -54,7 +55,7 @@ std::string g_text, g_element;  // kept: the parser may point into them (reuse_s
 template <class F> F method(void* object, int slot) { return reinterpret_cast<F>((*static_cast<void***>(object))[slot]); }
 
 std::string read_page(const char* file) {
-    void* pak = *reinterpret_cast<void**>(g_game + kPak);
+    void* pak = *g_pak;
     void* f = pak ? method<Open>(pak, kOpen)(pak, file, "rb", 0) : nullptr;
     if (!f)
         return {};
@@ -178,34 +179,68 @@ std::string patch(std::string_view page, bool dim) {
     return out;
 }
 
+// CSystem's vtable, or nullptr unless both loaders and the vtable are there exactly once.
+static void** find_vtable(uint8_t* game, const IMAGE_NT_HEADERS64* nt) {
+    uint8_t *from_buffer = nullptr, *from_file = nullptr;
+    void** slots = nullptr;
+    int buffers = 0, files = 0, tables = 0;
+    auto each = [&](bool code, auto&& look) {
+        const IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
+        for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++s)
+            if (((s->Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0) == code && (s->Characteristics & IMAGE_SCN_MEM_READ))
+                look(game + s->VirtualAddress, game + s->VirtualAddress + s->Misc.VirtualSize);
+    };
+    static_assert(sizeof(kFromBufferCode) >= sizeof(kFromFileCode) && kFromBufferCode[0] == kFromFileCode[0]);
+    each(true, [&](uint8_t* at, uint8_t* end) {
+        for (; at + sizeof(kFromBufferCode) <= end; ++at) {
+            at = static_cast<uint8_t*>(memchr(at, kFromBufferCode[0], end - at - sizeof(kFromBufferCode) + 1));
+            if (!at)
+                break;
+            if (memcmp(at, kFromBufferCode, sizeof(kFromBufferCode)) == 0)
+                from_buffer = at, ++buffers;
+            else if (memcmp(at, kFromFileCode, sizeof(kFromFileCode)) == 0)
+                from_file = at, ++files;
+        }
+    });
+    if (buffers != 1 || files != 1)
+        return nullptr;
+    static_assert(kFromFileSlot == kFromBufferSlot + 1);
+    each(false, [&](uint8_t* begin, uint8_t* end) {
+        auto** last = reinterpret_cast<void**>(end - 2 * sizeof(void*));
+        for (auto** p = reinterpret_cast<void**>(begin) + kFromBufferSlot; p <= last; ++p)
+            if (p[0] == from_buffer && p[1] == from_file)
+                slots = p - kFromBufferSlot, ++tables;
+    });
+    return tables == 1 ? slots : nullptr;
+}
+
 bool install(uint8_t* whgame) {
-    if (!whgame || g_game)
-        return g_game != nullptr;
+    if (!whgame || g_pak)
+        return g_pak != nullptr;
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(whgame);
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(whgame + dos->e_lfanew);
-    auto* slots = reinterpret_cast<void**>(whgame + kSystemVtable);
-    if (nt->OptionalHeader.SizeOfImage <= kPak + 8 ||
-        memcmp(whgame + kFromBuffer, kFromBufferCode, sizeof(kFromBufferCode)) != 0 ||
-        memcmp(whgame + kFromFile, kFromFileCode, sizeof(kFromFileCode)) != 0 ||
-        slots[kFromBufferSlot] != whgame + kFromBuffer || slots[kFromFileSlot] != whgame + kFromFile) {
+    const builds::Build* build = builds::find(nt->FileHeader.TimeDateStamp);
+    void** slots = build ? find_vtable(whgame, nt) : nullptr;
+    if (!slots) {
         logf("game menu: game code differs; its anti-aliasing row stays as it is");
         return false;
     }
     DWORD old;
     if (!VirtualProtect(&slots[kFromFileSlot], sizeof(void*), PAGE_READWRITE, &old))
         return false;
-    g_game = whgame;
+    g_pak = reinterpret_cast<void**>(whgame + build->console - kPakBeforeConsole);
     g_from_file = reinterpret_cast<FromFile>(slots[kFromFileSlot]);
     g_from_buffer = reinterpret_cast<FromBuffer>(slots[kFromBufferSlot]);
     InterlockedExchangePointer(&slots[kFromFileSlot], reinterpret_cast<void*>(&from_file));
     VirtualProtect(&slots[kFromFileSlot], sizeof(void*), old, &old);
     cvars::register_int(kVariable, "KCD Smooth Frames: DLSS or DLAA replaces the game's anti-aliasing (read only)", 0);
+    logf("game menu: found (WHGame.dll+0x%llx)", static_cast<unsigned long long>(reinterpret_cast<uint8_t*>(slots) - whgame));
     return true;
 }
 
 void update(bool dlss_on) {
     static int told = 0;  // as registered
-    if (!g_game || told == static_cast<int>(dlss_on))
+    if (!g_pak || told == static_cast<int>(dlss_on))
         return;
     if (cvars::set_int(kVariable, dlss_on))
         told = dlss_on;

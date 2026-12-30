@@ -20,6 +20,8 @@ using namespace kc::menu_page;
 static int g_fail;
 #define CHECK(c, m) do { const bool ok_ = (c); printf("%s %s\n", ok_ ? "ok  " : "FAIL", m); g_fail += !ok_; } while (0)
 
+// Where they are in the Steam build of 1.9.8; install() has to find them by itself.
+constexpr uint32_t kSystemVtable = 0x268A6A8, kFromFile = 0xEA3D98, kPak = 0x29D1710;
 static std::string g_page, g_parsed;
 static int g_opened, g_closed, g_stock;
 static bool g_parse_fails, g_short;
@@ -80,8 +82,21 @@ int main(int argc, char** argv) {
     base[kFromFile] ^= 1;
     CHECK(!install(base) && slots[kFromFileSlot] == base + kFromFile, "other code: refused, nothing changed");
     base[kFromFile] ^= 1;
+    VirtualProtect(slots - 1, 8 * 256, PAGE_READWRITE, &old);
+    void** again = reinterpret_cast<void**>(base + kPak) + 64;  // a second place with both loaders
+    VirtualProtect(again, 16, PAGE_READWRITE, &old);
+    void* const kept[] = {again[0], again[1]};
+    again[0] = slots[kFromBufferSlot], again[1] = slots[kFromFileSlot];
+    CHECK(!install(base), "two tables with the loaders: refused");
+    again[0] = kept[0], again[1] = kept[1];
+    auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    VirtualProtect(nt, sizeof *nt, PAGE_READWRITE, &old);
+    ++nt->FileHeader.TimeDateStamp;
+    CHECK(!install(base), "a build that is not known: refused");
+    --nt->FileHeader.TimeDateStamp;
     const std::vector<void*> before(slots, slots + 213);
     CHECK(install(base) && install(base) && kc::cvars::registered == 1, "installs, once");
+    CHECK(reinterpret_cast<uint8_t*>(g_pak) == base + kPak, "the file system is where it was found by hand");
     int changed = 0;
     for (int i = 0; i < 213; ++i) changed += slots[i] != before[i];
     CHECK(changed == 1 && slots[kFromFileSlot] == &from_file && g_from_buffer == (FromBuffer)before[kFromBufferSlot],
