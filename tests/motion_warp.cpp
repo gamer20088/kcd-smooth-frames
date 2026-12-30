@@ -97,6 +97,29 @@ static void camera_tests() {
     CHECK(compare(eng, q) == -1, "an identity (wrong) matrix is refused");
     engine_matrix(v0, p, v0, p, eng);
     CHECK(compare(eng, q) == 0, "a resting camera proves nothing");
+    // Cuts: by the camera's position, read back from the view matrix.
+    auto step = [&](const Cam& a, const Cam& b, double dt) {
+        float va[16], vb[16]; double pa[3], pb[3];
+        view_of(a, va); view_of(b, vb); position(va, pa); position(vb, pb);
+        return classify(std::hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]), dt, std::fabs(a.yaw - b.yaw) * 57.3);
+    };
+    double at[3];
+    position(v0, at);
+    CHECK(std::hypot(at[0] - c0.x, at[1] - c0.y, at[2] - c0.z) < 0.01, "position read from the view matrix (%.2f %.2f %.2f)", at[0], at[1], at[2]);
+    auto moved = [&](double dx, double dyaw) { Cam c = c0; c.x += dx; c.yaw += dyaw; return c; };
+    CHECK(step(c0, moved(0, 1.5), 1 / 80.) == Step::InPlace, "a sudden 86 degree flick on the spot is no cut");
+    CHECK(step(c0, moved(0.1, 0.8), 1 / 30.) == Step::InPlace, "nor one while walking at 30 fps");
+    bool gallop = true;
+    for (double fps : {200., 80., 30., 15., 8.}) gallop = gallop && step(c0, moved(15 / fps, 0.3), 1 / fps) != Step::Jumped;
+    CHECK(gallop, "nor a gallop with a turn, from 200 down to 8 fps");
+    CHECK(step(c0, moved(25 / 30., 0), 1 / 30.) != Step::Jumped, "nor a long fall");
+    CHECK(step(c0, moved(1.5, 2.0), 1 / 80.) == Step::Jumped, "a dialogue cut 1.5 m away at 80 fps is one");
+    CHECK(step(c0, moved(2.0, 2.0), 1 / 40.) == Step::Jumped, "2 m away at 40 fps too");
+    CHECK(step(c0, moved(1.07, 0.73), 0.06) == Step::Jumped, "a dialogue cut as measured in game, with a hitch");
+    CHECK(classify(0.8, 0.06, 5, 2.689 / 1.303) == Step::Jumped, "a cut that mostly zooms");
+    CHECK(step(c0, moved(1.0, 0.3), 0.06) != Step::Jumped, "a hitch at a gallop is none");
+    CHECK(step(c0, moved(400, 0), 0.5) == Step::Jumped, "a teleport after a hitch too");
+    CHECK(classify(NAN, 0.01) == Step::Unknown, "an unreadable position decides nothing");
 }
 
 // ---- D3D ----------------------------------------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 #include "renderer/camera_motion.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -19,6 +20,9 @@ uint64_t g_frame, g_last_draw;
 bool g_have_prev;
 float g_prev_view[16], g_prev_proj[16];
 float g_near;
+Step g_step;
+double g_dt[3];
+std::chrono::steady_clock::time_point g_drawn_at;
 ID3D11Buffer* g_buffer;
 ID3D11Buffer* g_staging;
 bool g_failed;
@@ -208,10 +212,31 @@ bool build(const float* view, const float* proj, const float* prev_view, const f
 void on_present() { ++g_frame; }
 float near_z() { return g_near; }
 const Status& status() { return g_status; }
+Step step() { return g_step; }
+
+Step classify(double moved, double seconds, double turned, double zoom) {
+    constexpr double kInPlace = 0.3, kSpeed = 40.0, kLeast = 0.5;  // m, m/s (a gallop is about 15), m
+    if (!std::isfinite(moved))
+        return Step::Unknown;
+    if (moved < kInPlace)
+        return Step::InPlace;
+    if (moved > kLeast && (turned > 30.0 || zoom > 1.15 || zoom < 0.87))
+        return Step::Jumped;
+    return moved > std::max(kLeast, kSpeed * std::min(seconds, 0.1)) ? Step::Jumped : Step::Moves;
+}
+
+void position(const float* v, double out[3]) {
+    for (int i = 0; i < 3; ++i)
+        out[i] = -(double(v[12]) * v[i * 4] + double(v[13]) * v[i * 4 + 1] + double(v[14]) * v[i * 4 + 2]);
+}
 
 ID3D11Buffer* matrix(ID3D11DeviceContext* ctx, ID3D11Buffer* engine, UINT offset, bool row_major, UINT w, UINT h) {
     const sym::Status& s = sym::status();
     g_near = 0;
+    g_step = Step::Unknown;
+    const auto now = std::chrono::steady_clock::now();
+    g_dt[g_frame % 3] = std::chrono::duration<double>(now - g_drawn_at).count();
+    g_drawn_at = now;
     if (!s.known_build || !s.module_base)
         return nullptr;
     float view[16], proj[16];
@@ -229,6 +254,14 @@ ID3D11Buffer* matrix(ID3D11DeviceContext* ctx, ID3D11Buffer* engine, UINT offset
     // A frame without a 3D scene in between: the engine's idea of "previous" may differ from ours.
     const bool consecutive = g_have_prev && g_frame - g_last_draw == 1;
     const bool rests = consecutive && !memcmp(view, g_prev_view, 64) && !memcmp(proj, g_prev_proj, 64);
+    if (consecutive && g_status.verified) {
+        double a[3], b[3];
+        position(view, a);
+        position(g_prev_view, b);
+        const double ahead = double(view[2]) * g_prev_view[2] + double(view[6]) * g_prev_view[6] + double(view[10]) * g_prev_view[10];
+        g_step = classify(std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), std::max({g_dt[0], g_dt[1], g_dt[2]}),
+                          std::acos(std::clamp(ahead, -1.0, 1.0)) * 57.2958, proj[5] / g_prev_proj[5]);
+    }
     float m[16];
     ok = consecutive && !g_status.rejected && build(view, proj, g_prev_view, g_prev_proj, m);
     memcpy(g_prev_view, view, 64);

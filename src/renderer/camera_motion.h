@@ -22,6 +22,20 @@ ID3D11Buffer* matrix(ID3D11DeviceContext* ctx, ID3D11Buffer* engine, UINT offset
 // metres = near_z() / depth (reversed Z); 0 = unknown.
 float near_z();
 
+// What the camera's position did since the last frame, after matrix().
+enum class Step {
+    Unknown,  // no two frames in a row to compare
+    InPlace,  // turned (or stood) where it was: every motion vector is real, however large
+    Moves,    // neither: walking, riding, falling
+    Jumped,   // faster than anything in the game moves: a cut or a teleport, the old picture is worth nothing
+};
+Step step();
+// The rule, for the tests. moved: metres; seconds: the longest of the last few frames; turned: degrees; zoom: new over
+// old projection scale. Dialogue cuts in game: 1.1-1.7 m with 42-135 degrees, often with a hitch.
+Step classify(double moved, double seconds, double turned = 0, double zoom = 1);
+// Position of the camera of a view matrix (row vectors).
+void position(const float* view, double out[3]);
+
 struct Status {
     bool verified = false, rejected = false;
     uint64_t used = 0, at_rest = 0;

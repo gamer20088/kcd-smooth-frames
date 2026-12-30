@@ -2,7 +2,7 @@
 # only the two runtimes the mod needs from their official GitHub releases, each checked against a pinned SHA-256.
 # Built by installer\build.cmd after the main build (needs ..\build\dinput8.dll).
 cmake_minimum_required(VERSION 3.24)
-project(kcd_smooth_frames_setup VERSION 2.5.5 LANGUAGES C CXX RC)
+project(kcd_smooth_frames_setup VERSION 2.5.6 LANGUAGES C CXX RC)
 set(VERSION_SUFFIX "")  # "-test1" for a test build, as in ../CMakeLists.txt
 
 set(CMAKE_CXX_STANDARD 20)

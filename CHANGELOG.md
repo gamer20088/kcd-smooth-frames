@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.5.6
+
+**DLSS and DLAA now stay on in dialogues.**
+
+- **Fixed DLSS and DLAA in dialogues.** The mod took a dialogue for the pause menu: DLAA switched off for the whole talk, and
+  DLSS lost part of its anti-aliasing. Both now stay on.
+- **Cleaner camera cuts.** When the camera jumps to another speaker, or you are moved to another place, DLSS starts fresh
+  instead of fading the old picture into the new one. That was mostly visible in dark scenes.
+
+Tested on Steam in fullscreen with DLAA and 2x frame generation, in a daytime dialogue in Rattay. DLSS Quality, dark dialogues,
+HDR and the Epic Games version weren't tested again for this release. If something looks wrong, please report it with your
+`kcd_clarity.log`. You can go back to
+[v2.5.5](https://github.com/gamer20088/kcd-smooth-frames/releases/tag/v2.5.5) at any time.
+
 ## v2.5.5
 
 **Epic Games support, and no more black stripes with DLSS.**

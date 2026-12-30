@@ -1,6 +1,7 @@
 #include "renderer/taa_dlss.h"
 #include "game/blur_switch.h"
 
+#include <algorithm>
 #include <windows.h>
 
 #include <d3d11_1.h>
@@ -868,6 +869,15 @@ bool on_taa_draw(ID3D11DeviceContext* ctx, const d3d11::TaaShader& taa) {
     ID3D11Buffer* precise = camera_motion::matrix(ctx, b.cb, taa.reproj_offset, taa.reproj_row_major, rw, rh);
     if (!g_settings.precise_camera)
         precise = nullptr;
+    // Turning on the spot is never a cut, however fast: its vectors are right (the guard zeroing them left the old
+    // picture in the sky). A camera that jumped elsewhere is one: DLSS starts afresh, zero vectors alone kept up to 18%
+    // of the old picture in a dark scene and took several frames to fade (tests/sky_ghost.cpp).
+    const camera_motion::Step camera = camera_motion::step();
+    const bool jumped = camera == camera_motion::Step::Jumped;
+    const bool in_place = camera == camera_motion::Step::InPlace;  // the guard still counts, for the next frame
+    static uint64_t jumps;
+    if (jumped && (++jumps <= 5 || jumps % 100 == 0))
+        logf("taa_dlss: the camera jumped (cut or teleport), DLSS history reset (%llu so far)", jumps);
     const float near_z = ds.depth_inverted ? camera_motion::near_z() : 0.0f;
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(ctx->Map(g_params, 0, D3D11_MAP_WRITE_DISCARD, 0, &m)))
@@ -933,7 +943,7 @@ bool on_taa_draw(ID3D11DeviceContext* ctx, const d3d11::TaaShader& taa) {
 
         // 1b. Camera-cut guard: zero the vectors when most of the screen jumped (decided on the GPU, same frame).
         if (g_settings.cut_guard && SUCCEEDED(ctx->Map(g_cut_params, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
-            const UINT cp[4] = {rw, rh, static_cast<UINT>(kCutFraction * rw * rh),
+            const UINT cp[4] = {rw, rh, in_place ? ~0u : static_cast<UINT>(kCutFraction * rw * rh),
                                 static_cast<UINT>(kCutPrevMax * rw * rh)};
             memcpy(m.pData, cp, sizeof(cp));
             ctx->Unmap(g_cut_params, 0);
@@ -1000,8 +1010,14 @@ bool on_taa_draw(ID3D11DeviceContext* ctx, const d3d11::TaaShader& taa) {
         dof_seen = dof_now;
         // The Escape menu stays below the frame-generation menu thresholds (it drew under 180 interface draws in
         // the 086dbbf session, so menu_over_scene never fired): the blur plus a sizeable interface is enough.
-        const bool menu_bg = g_settings.stable_menus && g_settings.output == Output::Dlss && blurred &&
-                             (hudless::menu_over_scene() || hudless::interface_coverage() >= 0.15f);
+        // Dialogues have the same blur: their black bars and answers cover 25-38%, the Escape menu 62% (2026-12-29).
+        // The fades into and out of a dialogue cover the whole screen for 0.1-0.2 s: only a menu that stays counts.
+        constexpr int kMenuFrames = 30;
+        static int menu_frames;
+        const bool menu_like = g_settings.stable_menus && g_settings.output == Output::Dlss && blurred &&
+                               (hudless::menu_over_scene() || hudless::interface_coverage() >= 0.5f);
+        menu_frames = menu_like ? std::min(menu_frames + 1, kMenuFrames) : 0;
+        const bool menu_bg = menu_frames >= kMenuFrames;
         if (menu_bg != g_status.menu_stabilized)
             logf("taa_dlss: pause-menu background %s", !menu_bg ? "gone, DLSS back on screen"
                                                         : subnative ? "(blurred): jitter held for DLSS"
@@ -1012,7 +1028,7 @@ bool on_taa_draw(ID3D11DeviceContext* ctx, const d3d11::TaaShader& taa) {
         const bool shown = g_settings.output == Output::Dlss && !g_menu_engine_taa;
         // Not shown: Encore still captures the vectors and depth from this call, the inference is skipped.
         const bool skip = !shown && g_settings.skip_hidden_dlaa && encore_uir::ensure_sr_passthrough();
-        in.reset = g_reset || recreated || (g_history_stale && !skip);
+        in.reset = g_reset || recreated || jumped || (g_history_stale && !skip);
         encore_uir::set_skip_sr_inference(skip);
         ok = can_evaluate && dlss::evaluate(ctx, in);
         encore_uir::set_skip_sr_inference(false);
